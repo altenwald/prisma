@@ -1,4 +1,4 @@
-%% @doc Rebar3 provider plugin (`rebar3 prisma`).
+%% @doc Rebar3 provider plugin (`rebar3 prisma').
 -module(prisma_prv).
 
 -export([
@@ -23,7 +23,7 @@
     {pplt, undefined, "pplt", string, "Path to .pplt file (can be specified multiple times)"}
 ]).
 
-%% @doc Registers the `prisma` provider with Rebar3.
+%% @doc Registers the `prisma' provider with Rebar3.
 -spec init(term()) -> {ok, term()}.
 init(State) ->
     case code:ensure_loaded(providers) of
@@ -64,7 +64,7 @@ do(State) ->
         _ -> analyze(EbinDirs, Opts, State)
     end.
 
-%% `rebar3 prisma build`: the project was compiled first (the provider depends on `compile`), now its `.pplt` is written.
+%% `rebar3 prisma build': the project was compiled first (the provider depends on `compile'), now its `.pplt' is written.
 build(Root, State) ->
     case prisma:build_project(Root, #{}) of
         {ok, Paths} ->
@@ -167,7 +167,7 @@ parse_cli_args(Args) ->
         Args
     ).
 
-%% @doc Parses options configured under `{prisma, [...]}` in `rebar.config`.
+%% @doc Parses options configured under `{prisma, [...]}' in `rebar.config'.
 -spec parse_config_opts([term()]) -> map().
 parse_config_opts(Opts) ->
     lists:foldl(

@@ -1,6 +1,6 @@
 %% @doc Extracts types, structs, specs, and AST clauses from Elixir BEAM debug_info.
 %%
-%% Translates `{elixir_v1, Map, Specs}` chunks directly into Erlang Abstract Format
+%% Translates `{elixir_v1, Map, Specs}' chunks directly into Erlang Abstract Format
 %% so Elixir modules can be analyzed even without the Elixir runtime loaded.
 -module(prisma_elixir).
 
@@ -13,13 +13,13 @@
     spec_and_type_forms/2
 ]).
 
-%% @doc Builds a `#module_summary{}` from an Elixir `debug_info_v1` chunk.
+%% @doc Builds a `#module_summary{}' from an Elixir `debug_info_v1' chunk.
 -spec from_elixir_dbgi(module(), term(), [{atom(), arity()}], #module_summary{}) ->
     #module_summary{}.
 from_elixir_dbgi(Mod, Dbgi, Exports, Summary) ->
     from_elixir_dbgi(Mod, Dbgi, Exports, Summary, #{}).
 
-%% @doc Like `from_elixir_dbgi/4`, passing `Opts` (such as `external_specs` and `external_types`).
+%% @doc Like `from_elixir_dbgi/4', passing `Opts' (such as `external_specs' and `external_types').
 -spec from_elixir_dbgi(module(), term(), [{atom(), arity()}], #module_summary{}, map()) ->
     #module_summary{}.
 from_elixir_dbgi(Mod, {debug_info_v1, elixir_erl, {elixir_v1, Map, SpecsForms}}, Exports, Summary, Opts)
@@ -33,12 +33,12 @@ from_elixir_dbgi(_Mod, _Dbgi, Exports, #module_summary{module = Mod} = Summary, 
     ]),
     Summary#module_summary{functions = Funcs}.
 
-%% @doc Extracts `@spec`, `@type`, `@opaque`, and generated struct `t()` forms from an `elixir_v1` map and specs list.
+%% @doc Extracts `@spec', `@type', `@opaque', and generated struct `t()' forms from an `elixir_v1' map and specs list.
 -spec spec_and_type_forms(module(), {map(), [term()]}) -> [term()].
 spec_and_type_forms(Mod, {Map, SpecsForms}) ->
     SpecsForms ++ extract_struct_forms(Mod, maps:get(struct, Map, nil), SpecsForms).
 
-%% @doc Converts an Elixir `elixir_v1` metadata map and specs list into Erlang Abstract Format forms.
+%% @doc Converts an Elixir `elixir_v1' metadata map and specs list into Erlang Abstract Format forms.
 -spec to_abstract_forms(module(), map(), [term()]) -> [term()].
 to_abstract_forms(Mod, Map, SpecsForms) ->
     AttrForms = [

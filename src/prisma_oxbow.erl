@@ -18,12 +18,12 @@
     check_module/2
 ]).
 
-%% @doc Runs oxbow code detection on a `#module_summary{}` with default options.
+%% @doc Runs oxbow code detection on a `#module_summary{}' with default options.
 -spec check_module(#module_summary{}) -> [#prisma_warning{}].
 check_module(Summary) ->
     check_module(Summary, #{}).
 
-%% @doc Runs oxbow code detection on a `#module_summary{}` with options.
+%% @doc Runs oxbow code detection on a `#module_summary{}' with options.
 -spec check_module(#module_summary{}, map()) -> [#prisma_warning{}].
 check_module(#module_summary{module = Mod, functions = Funcs}, _Opts) when is_map(Funcs) ->
     case maps:size(Funcs) of
@@ -200,7 +200,7 @@ has_macro_hygiene_var(_) ->
     false.
 
 %% A private function whose every clause unconditionally raises/throws/exits is a stub
-%% (e.g. `doc!(_)` or `not_implemented(_)`), not a refactorable unused parameter.
+%% (e.g. `doc!(_)' or `not_implemented(_)'), not a refactorable unused parameter.
 is_stub_raise_only(Clauses) ->
     lists:all(fun is_raise_clause/1, Clauses).
 

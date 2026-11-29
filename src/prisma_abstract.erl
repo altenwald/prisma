@@ -1,6 +1,6 @@
 %% @doc Extracts portable type and contract summaries from Erlang and Elixir BEAM files.
 %%
-%% Uses BEAM debug_info chunks and normalizes types via `prisma_type` without
+%% Uses BEAM debug_info chunks and normalizes types via `prisma_type' without
 %% storing absolute filesystem paths.
 -module(prisma_abstract).
 
@@ -17,13 +17,13 @@
     beam_fingerprint/1
 ]).
 
-%% @doc Extracts a `#module_summary{}` from a BEAM file path or binary.
+%% @doc Extracts a `#module_summary{}' from a BEAM file path or binary.
 -spec extract_beam(file:filename_all() | binary()) ->
     {ok, #module_summary{}} | {error, term()}.
 extract_beam(BeamInput) ->
     extract_beam(BeamInput, #{}).
 
-%% @doc Like `extract_beam/1`. `Opts` may carry `external_specs`, the `-spec`s of the other modules (`#{MFA => [stype()]}`),
+%% @doc Like `extract_beam/1'. `Opts' may carry `external_specs', the `-spec's of the other modules (`#{MFA => [stype()]}'),
 %% so that the return type of a call to another module is known while this one is inferred.
 -spec extract_beam(file:filename_all() | binary(), map()) -> {ok, #module_summary{}} | {error, term()}.
 extract_beam(BeamInput, Opts) ->
@@ -130,8 +130,8 @@ enrich_from_debug_info(Beam, Module, Dbgi, Exports, Summary, Opts) ->
     end.
 
 %% The abstract forms of a module. The debug_info chunk of an Erlang module already holds them, in the same form that
-%% `beam_lib:chunks(Beam, [abstract_code])` returns; asking for `abstract_code` decodes the chunk again and rebuilds every
-%% annotation (`erl_parse:anno_from_term` was a fifth of the time of building a PPLT).
+%% `beam_lib:chunks(Beam, [abstract_code])' returns; asking for `abstract_code' decodes the chunk again and rebuilds every
+%% annotation (`erl_parse:anno_from_term' was a fifth of the time of building a PPLT).
 abstract_forms(_Beam, {debug_info_v1, erl_abstract_code, {Forms, _Opts}}) when is_list(Forms) ->
     {ok, Forms};
 abstract_forms(_Beam, {debug_info_v1, elixir_erl, _}) ->
@@ -142,7 +142,7 @@ abstract_forms(Beam, _Dbgi) ->
         _ -> error
     end.
 
-%% @doc The `-spec`s of a BEAM file, `#{{M, F, A} => [stype()]}` (nothing if it has no abstract code).
+%% @doc The `-spec's of a BEAM file, `#{{M, F, A} => [stype()]}' (nothing if it has no abstract code).
 -spec specs_of_beam(file:filename_all() | binary()) -> #{mfa_key() => [prisma_type:stype()]}.
 specs_of_beam(BeamInput) ->
     {Specs, _Types} = specs_and_types_of_beam(BeamInput),
@@ -196,7 +196,7 @@ specs_and_types_in(Mod, Forms) ->
                 Acc
         end, {#{}, #{}}, Forms).
 
-%% What the inference of a module may assume about the functions of the others: the return type their `-spec` declares
+%% What the inference of a module may assume about the functions of the others: the return type their `-spec' declares
 %% (the contract is the interface, not whatever their body happens to give). The arguments are left alone: they are checked
 %% against the spec by the checker. A function without a spec, or whose spec returns anything, adds nothing.
 external_contracts(Mod, InitialFuncs, ExternalSpecs, AllTypes) ->
@@ -226,13 +226,13 @@ external_contracts(Mod, InitialFuncs, ExternalSpecs, AllTypes) ->
         RemoteCalls
     ).
 
-%% @doc Populates a `#module_summary{}` from Erlang Abstract Format forms.
+%% @doc Populates a `#module_summary{}' from Erlang Abstract Format forms.
 -spec parse_abstract_forms([term()], [{atom(), arity()}], #module_summary{}) ->
     #module_summary{}.
 parse_abstract_forms(Forms, Exports, Summary) ->
     parse_abstract_forms(Forms, Exports, Summary, #{}).
 
-%% @doc Like `parse_abstract_forms/3`, with the options of `extract_beam/2`.
+%% @doc Like `parse_abstract_forms/3', with the options of `extract_beam/2'.
 -spec parse_abstract_forms([term()], [{atom(), arity()}], #module_summary{}, map()) ->
     #module_summary{}.
 parse_abstract_forms(Forms, Exports, #module_summary{module = Mod, export_types = AttrExpTypes} = Summary, Opts) ->

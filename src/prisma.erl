@@ -30,7 +30,7 @@ init(State) ->
 version() ->
     <<"0.2.12">>.
 
-%% @doc Builds a portable `.pplt` file from BEAM directories or files.
+%% @doc Builds a portable `.pplt' file from BEAM directories or files.
 -spec build([file:filename_all()], file:filename_all()) ->
     {ok, #prisma_pplt{}} | {error, term()}.
 build(Inputs, OutputFile) ->
@@ -45,9 +45,9 @@ build(Inputs, OutputFile) ->
             {error, Reason}
     end.
 
-%% @doc What the `build` task does, once the project is compiled: writes `<app>_<vsn>.pplt` at the root of each application of the
+%% @doc What the `build' task does, once the project is compiled: writes `<app>_<vsn>.pplt' at the root of each application of the
 %% project (the file a library publishes with its package), made from the beams that were just compiled and with the hash of its sources, and
-%% leaves in `_build/` the `.pplt` of the dependencies that the checks need (the ones nobody shipped).
+%% leaves in `_build/' the `.pplt' of the dependencies that the checks need (the ones nobody shipped).
 -spec build_project(file:filename_all(), map()) -> {ok, [string()]} | {error, term()}.
 build_project(ProjectRoot, Opts) ->
     Ebins = prisma_lock:discover_project_ebins(ProjectRoot, Opts),
@@ -110,7 +110,7 @@ normalize(Path) ->
     filename:join(lists:reverse(Parts)).
 
 %% The root of the package of an application of the project. rebar3 links the directories of the application into
-%% `_build/<profile>/lib/<app>` (`src`, `include`, ...), Mix links `priv`, and either may link the whole directory: the root is where the links
+%% `_build/<profile>/lib/<app>' (`src', `include', ...), Mix links `priv', and either may link the whole directory: the root is where the links
 %% point. A project with a single application and no link to follow is its own root.
 real_app_dir(AppLink, ProjectRoot) ->
     Candidates = [AppLink | [filename:join(AppLink, Sub) || Sub <- ["src", "include", "lib", "priv"]]],
@@ -130,33 +130,33 @@ link_root(AppLink, AppLink, Target) ->
 link_root(Link, _AppLink, Target) ->
     filename:dirname(normalize(filename:absname(Target, filename:dirname(Link)))).
 
-%% @doc Analyzes only the project's own applications in `ProjectRoot`, caching locked dependencies as `.pplt` files.
+%% @doc Analyzes only the project's own applications in `ProjectRoot', caching locked dependencies as `.pplt' files.
 -spec analyze_project(file:filename_all()) ->
     {ok, [#prisma_warning{}]} | {error, term()}.
 analyze_project(ProjectRoot) ->
     analyze_project(ProjectRoot, #{}).
 
-%% @doc Analyzes only the project's own applications in `ProjectRoot` with `Opts`.
+%% @doc Analyzes only the project's own applications in `ProjectRoot' with `Opts'.
 -spec analyze_project(file:filename_all(), map()) ->
     {ok, [#prisma_warning{}]} | {error, term()}.
 analyze_project(ProjectRoot, Opts) ->
     ProjectEbins = prisma_lock:discover_project_ebins(ProjectRoot, Opts),
     analyze_dirs(ProjectEbins, Opts#{project_root => ProjectRoot}).
 
-%% @doc Analyzes all BEAM files in `Dirs`.
+%% @doc Analyzes all BEAM files in `Dirs'.
 -spec analyze_dirs([file:filename_all()]) ->
     {ok, [#prisma_warning{}]} | {error, term()}.
 analyze_dirs(Dirs) ->
     analyze_dirs(Dirs, #{}).
 
-%% @doc Analyzes all BEAM files in `Dirs` with `Opts`.
+%% @doc Analyzes all BEAM files in `Dirs' with `Opts'.
 -spec analyze_dirs([file:filename_all()], map()) ->
     {ok, [#prisma_warning{}]} | {error, term()}.
 analyze_dirs(Dirs, Opts) ->
     Beams = expand_beams(Dirs),
     analyze_beams(Beams, Opts).
 
-%% @doc Analyzes a list of BEAM paths or binaries with `Opts`.
+%% @doc Analyzes a list of BEAM paths or binaries with `Opts'.
 -spec analyze_beams([file:filename_all() | binary()], map()) ->
     {ok, [#prisma_warning{}]} | {error, term()}.
 analyze_beams(Beams, Opts) ->
@@ -272,7 +272,7 @@ lsp() ->
 start_lsp() ->
     prisma_lsp_server:start().
 
-%% @doc Parses CLI options for `prisma check` into a map.
+%% @doc Parses CLI options for `prisma check' into a map.
 -spec parse_check_opts([string()]) -> map().
 parse_check_opts(Args) ->
     parse_check_opts_loop(Args, #{pplts => [], targets => [], format => human, color => auto}).
@@ -315,7 +315,7 @@ parse_format("pretty") -> human;
 parse_format("human") -> human;
 parse_format(_) -> human.
 
-%% @doc Parses CLI arguments for `prisma check` into `{Pplts, Targets}` tuple.
+%% @doc Parses CLI arguments for `prisma check' into `{Pplts, Targets}' tuple.
 -spec parse_check_args([string()]) -> {[string()], [string()]}.
 parse_check_args(Args) ->
     Opts = parse_check_opts(Args),

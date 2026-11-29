@@ -25,8 +25,8 @@ kind_label(Kind) ->
         _ -> atom_to_list(Kind)
     end.
 
-%% @doc How serious a finding is: `error` (it fails when the code runs), `warning` (certain or handled, but it does not fail: dead code, an unused
-%% parameter, a failure that a `try` swallows) or `note` (something that was not checked: it is counted and not listed).
+%% @doc How serious a finding is: `error' (it fails when the code runs), `warning' (certain or handled, but it does not fail: dead code, an unused
+%% parameter, a failure that a `try' swallows) or `note' (something that was not checked: it is counted and not listed).
 -spec severity(atom()) -> error | warning | note.
 severity(handled_undef) -> warning;
 severity(dead_code) -> warning;
@@ -34,8 +34,8 @@ severity(oxbow_code) -> warning;
 severity(system_branch) -> note;
 severity(_) -> error.
 
-%% @doc What a command prints and whether it fails. Errors fail; warnings do not unless `warnings_as_errors`, and `no_warnings` leaves
-%% them out; notes are only counted (`unchecked`). `output` is what goes to stdout and `unchecked` what the caller says on stderr.
+%% @doc What a command prints and whether it fails. Errors fail; warnings do not unless `warnings_as_errors', and `no_warnings' leaves
+%% them out; notes are only counted (`unchecked'). `output' is what goes to stdout and `unchecked' what the caller says on stderr.
 -spec report([#prisma_warning{}], map()) ->
     #{output := iodata(), failed := boolean(), errors := non_neg_integer(), warnings := non_neg_integer(), unchecked := non_neg_integer()}.
 report(All, Opts) ->
@@ -86,12 +86,12 @@ format_timing(Opts) ->
             []
     end.
 
-%% @doc Analyzes all modules in `TargetPplt` against `DepsPplt` in hybrid mode.
+%% @doc Analyzes all modules in `TargetPplt' against `DepsPplt' in hybrid mode.
 -spec check_pplt(#prisma_pplt{}, #prisma_pplt{}) -> [#prisma_warning{}].
 check_pplt(TargetPplt, DepsPplt) ->
     check_pplt(TargetPplt, DepsPplt, #{mode => hybrid}).
 
-%% @doc Analyzes all modules in `TargetPplt` against `DepsPplt` with `Opts`.
+%% @doc Analyzes all modules in `TargetPplt' against `DepsPplt' with `Opts'.
 -spec check_pplt(#prisma_pplt{}, #prisma_pplt{}, map()) -> [#prisma_warning{}].
 check_pplt(#prisma_pplt{modules = TargetMods} = TargetPplt, DepsPplt, Opts) ->
     CombinedPplt = prisma_pplt:merge(DepsPplt, TargetPplt),
@@ -102,12 +102,12 @@ check_pplt(#prisma_pplt{modules = TargetMods} = TargetPplt, DepsPplt, Opts) ->
         lists:sort(maps:to_list(TargetMods))
     ).
 
-%% @doc Analyzes a `#module_summary{}` in hybrid mode.
+%% @doc Analyzes a `#module_summary{}' in hybrid mode.
 -spec check_module(#module_summary{}, #prisma_pplt{}) -> [#prisma_warning{}].
 check_module(Summary, Pplt) ->
     check_module(Summary, Pplt, #{mode => hybrid}).
 
-%% @doc Analyzes a `#module_summary{}` using the configured mode (`hybrid`, `gradual`, `discrepancy`).
+%% @doc Analyzes a `#module_summary{}' using the configured mode (`hybrid', `gradual', `discrepancy').
 -spec check_module(#module_summary{}, #prisma_pplt{}, map()) -> [#prisma_warning{}].
 check_module(#module_summary{file = File, functions = Funcs, behaviours = Behaviours} = Summary, Pplt, Opts) ->
     Mode = maps:get(mode, Opts, hybrid),
@@ -236,7 +236,7 @@ collect_discrepancies(#func_contract{mfa = {CallerMod, _, _} = CallerMFA, local_
     ],
     LocalWarns ++ FilteredInterMod.
 
-%% A site is `{Line, MFA, Args}` or has a fourth element that says how the code protects the call (see prisma.hrl).
+%% A site is `{Line, MFA, Args}' or has a fourth element that says how the code protects the call (see prisma.hrl).
 site_parts({Line, MFA, Args}) -> {Line, MFA, Args, none};
 site_parts({Line, MFA, Args, Tag}) -> {Line, MFA, Args, Tag}.
 
@@ -272,8 +272,8 @@ check_remote_discrepancy_call({CallerMod, _, _} = CallerMFA, Line, {CalleeMod, F
             handled(Tag, unknown_function_warnings(CallerMFA, Line, CalleeMFA, Pplt))
     end.
 
-%% A missing function that the code protects with a `try`: `error:undef` is the author saying so; a catch of every error also handles it, but would
-%% hide a misspelled name for good, so it is a warning of its own (`handled_undef`), not an error for.
+%% A missing function that the code protects with a `try': `error:undef' is the author saying so; a catch of every error also handles it, but would
+%% hide a misspelled name for good, so it is a warning of its own (`handled_undef'), not an error for.
 handled(undef_handled, _Warnings) -> [];
 handled(any_handled, Warnings) ->
     [W#prisma_warning{kind = handled_undef,
@@ -281,8 +281,8 @@ handled(any_handled, Warnings) ->
 handled(_, Warnings) -> Warnings.
 
 %% A call to a function that does not exist in a module the PPLT knows. A module that is not in the PPLT proves nothing (it may just
-%% not have been analyzed), a module that is not Erlang (Elixir's generated functions) is left alone, `erlang` is the BIFs, and
-%% the compiler adds `module_info/0,1` and `behaviour_info/1` without them being in the code. A function that exists without being
+%% not have been analyzed), a module that is not Erlang (Elixir's generated functions) is left alone, `erlang' is the BIFs, and
+%% the compiler adds `module_info/0,1' and `behaviour_info/1' without them being in the code. A function that exists without being
 %% exported is not reported either: a module can export everything with a compile attribute.
 unknown_function_warnings({CallerMod, _, _} = CallerMFA, Line, {Mod, F, A} = CalleeMFA, Pplt) ->
     case provided_by_the_compiler(Mod, F, A) of
@@ -342,7 +342,7 @@ verify_gradual_calls(#func_contract{mfa = {CallerMod, _, _} = CallerMFA, call_si
         Sites
     ).
 
-%% A value known only by its wide type (`integer()`, `number()`, `[T]`) against a narrower contract is a gap in what is proven, not a
+%% A value known only by its wide type (`integer()', `number()', `[T]') against a narrower contract is a gap in what is proven, not a
 %% contradiction: it is not reported. What is proven to fall outside the contract (a literal, a range, another type) still is.
 -spec accepts(term(), term()) -> boolean().
 accepts(Actual, Expected) ->
@@ -360,7 +360,7 @@ unproven_gap(number, Expected) ->
     Expected =:= integer orelse narrower_integer(Expected);
 unproven_gap(non_neg_integer, {int_range, 0, _}) ->
     true;
-%% a binary known only as `binary()` or `bitstring()` against `<<_:8, _:_*8>>` (a non-empty binary) or `<<_:_*16>>`: it may well be one
+%% a binary known only as `binary()' or `bitstring()' against `<<_:8, _:_*8>>' (a non-empty binary) or `<<_:_*16>>': it may well be one
 unproven_gap({binary, _, _} = Actual, {binary, _, _} = Expected) ->
     prisma_type:meet(Actual, Expected) =/= none;
 unproven_gap({list, Elem}, {nonempty_list, ExpectedElem}) ->
@@ -589,12 +589,12 @@ extract_spec_return(Mod, SpecClause, Pplt) ->
             error
     end.
 
-%% @doc Formats a single `#prisma_warning{}` using default options.
+%% @doc Formats a single `#prisma_warning{}' using default options.
 -spec format_warning(#prisma_warning{}) -> binary().
 format_warning(Warning) ->
     format_warning(Warning, #{}).
 
-%% @doc Formats a `#prisma_warning{}` according to `Opts` (`human`, `oneline`, `json`, colors).
+%% @doc Formats a `#prisma_warning{}' according to `Opts' (`human', `oneline', `json', colors).
 -spec format_warning(#prisma_warning{}, map()) -> binary().
 format_warning(#prisma_warning{} = W, Opts) ->
     Format = maps:get(format, Opts, human),
@@ -608,12 +608,12 @@ format_warning(#prisma_warning{} = W, Opts) ->
             format_human(W, Color)
     end.
 
-%% @doc Formats a list of `#prisma_warning{}` with default options.
+%% @doc Formats a list of `#prisma_warning{}' with default options.
 -spec format_warnings([#prisma_warning{}]) -> binary().
 format_warnings(Warnings) ->
     format_warnings(Warnings, #{}).
 
-%% @doc Formats a list of `#prisma_warning{}` according to `Opts`.
+%% @doc Formats a list of `#prisma_warning{}' according to `Opts'.
 -spec format_warnings([#prisma_warning{}], map()) -> binary().
 format_warnings(Warnings, Opts) ->
     Format = maps:get(format, Opts, human),

@@ -1,11 +1,11 @@
-%% @doc Parses `rebar.lock` and `mix.lock` files and finds the `.pplt` of each locked dependency.
+%% @doc Parses `rebar.lock' and `mix.lock' files and finds the `.pplt' of each locked dependency.
 %%
 %% There is no server to ask. For every dependency of the lock, in this order:
-%%   1. the `.pplt` files that the library ships at the root of its package, `deps/<app>/*.pplt` (Mix, any name; the
-%%      convention is `<app>_<vsn>.pplt`) and `_build/*/lib/<app>/*.pplt` (where rebar3 puts the dependencies);
-%%   2. the one Prisma built before, `_build/<app>_<vsn>.pplt`;
-%%   3. a new one, built from the dependency's beams in `_build` and saved there.
-%% The base systems have one file each: `_build/otp_<release>.pplt` and `_build/elixir_<version>.pplt`.
+%%   1. the `.pplt' files that the library ships at the root of its package, `deps/<app>/*.pplt' (Mix, any name; the
+%%      convention is `<app>_<vsn>.pplt') and `_build/*/lib/<app>/*.pplt' (where rebar3 puts the dependencies);
+%%   2. the one Prisma built before, `_build/<app>_<vsn>.pplt';
+%%   3. a new one, built from the dependency's beams in `_build' and saved there.
+%% The base systems have one file each: `_build/otp_<release>.pplt' and `_build/elixir_<version>.pplt'.
 -module(prisma_lock).
 
 -include("prisma.hrl").
@@ -39,7 +39,7 @@
     source := hex | git
 }.
 
-%% @doc Parses a `rebar.lock` file path or binary content.
+%% @doc Parses a `rebar.lock' file path or binary content.
 -spec parse_rebar_lock(file:filename_all() | binary()) ->
     {ok, [dep_entry()]} | {error, term()}.
 parse_rebar_lock(Input) ->
@@ -98,7 +98,7 @@ to_bin(L, _) when is_list(L) -> unicode:characters_to_binary(L);
 to_bin(A, _) when is_atom(A) -> atom_to_binary(A, utf8);
 to_bin(_, Fallback) when is_binary(Fallback) -> Fallback.
 
-%% @doc Parses an Elixir `mix.lock` file path or binary content.
+%% @doc Parses an Elixir `mix.lock' file path or binary content.
 -spec parse_mix_lock(file:filename_all() | binary()) ->
     {ok, [dep_entry()]} | {error, term()}.
 parse_mix_lock(Input) ->
@@ -128,7 +128,7 @@ parse_mix_line(Line) ->
             end
     end.
 
-%% @doc Discovers locked dependencies from `rebar.lock` and/or `mix.lock` in `ProjectRoot`.
+%% @doc Discovers locked dependencies from `rebar.lock' and/or `mix.lock' in `ProjectRoot'.
 -spec discover_deps(file:filename_all()) -> [dep_entry()].
 discover_deps(ProjectRoot) ->
     Root = unicode:characters_to_list(ProjectRoot),
@@ -154,7 +154,7 @@ discover_deps(ProjectRoot) ->
     end,
     sort_deps(RebarDeps ++ MixDeps).
 
-%% @doc Returns the default directory for storing cached `.pplt` files.
+%% @doc Returns the default directory for storing cached `.pplt' files.
 -spec default_cache_dir() -> string().
 default_cache_dir() ->
     case os:getenv("PRISMA_CACHE_DIR") of
@@ -162,26 +162,26 @@ default_cache_dir() ->
         EnvDir -> EnvDir
     end.
 
-%% @doc The `.pplt` of a package and version that Prisma builds: `<dir>/<name>_<version>.pplt`.
+%% @doc The `.pplt' of a package and version that Prisma builds: `<dir>/<name>_<version>.pplt'.
 -spec cache_path(file:filename_all(), binary(), binary()) -> string().
 cache_path(CacheDir, Name, Version) ->
     FileName = binary_to_list(<<Name/binary, "_", Version/binary, ".pplt">>),
     filename:join(unicode:characters_to_list(CacheDir), FileName).
 
-%% @doc Environment-scoped cache path: `<dir>/<name>_<version>_<env>.pplt`.
+%% @doc Environment-scoped cache path: `<dir>/<name>_<version>_<env>.pplt'.
 -spec cache_path(file:filename_all(), binary(), binary(), file:filename_all()) -> string().
 cache_path(CacheDir, Name, Version, Env) ->
     EnvBin = unicode:characters_to_binary(Env),
     FileName = binary_to_list(<<Name/binary, "_", Version/binary, "_", EnvBin/binary, ".pplt">>),
     filename:join(unicode:characters_to_list(CacheDir), FileName).
 
-%% @doc Where what Prisma builds is kept: the `_build` directory of the project, next to `rebar.lock` / `mix.lock`.
+%% @doc Where what Prisma builds is kept: the `_build' directory of the project, next to `rebar.lock' / `mix.lock'.
 -spec project_cache_dir(file:filename_all()) -> string().
 project_cache_dir(ProjectRoot) ->
     filename:join(unicode:characters_to_list(ProjectRoot), "_build").
 
-%% @doc The `.pplt` files that a library ships at the root of its package: `deps/<app>/*.pplt`, and `_build/*/lib/<app>/*.pplt`
-%% (where rebar3 puts its dependencies). `priv/` is not used: it is for what ends up in a release, not for checking tools.
+%% @doc The `.pplt' files that a library ships at the root of its package: `deps/<app>/*.pplt', and `_build/*/lib/<app>/*.pplt'
+%% (where rebar3 puts its dependencies). `priv/' is not used: it is for what ends up in a release, not for checking tools.
 -spec shipped_pplts(file:filename_all(), binary()) -> [string()].
 shipped_pplts(ProjectRoot, Name) ->
     Root = unicode:characters_to_list(ProjectRoot),
@@ -190,8 +190,8 @@ shipped_pplts(ProjectRoot, Name) ->
             filelib:wildcard(filename:join([Root, "_build", "*", "lib", App, "*.pplt"])),
     lists:usort([F || F <- Found, filelib:is_regular(F)]).
 
-%% @doc The line that tells, on stderr, that a PPLT is being built (the first `check` of a project may build several and would
-%% look hung): plain text, no colors and no progress bar, so `NO_COLOR`, CI logs and the JSON on stdout are not affected.
+%% @doc The line that tells, on stderr, that a PPLT is being built (the first `check' of a project may build several and would
+%% look hung): plain text, no colors and no progress bar, so `NO_COLOR', CI logs and the JSON on stdout are not affected.
 -spec building_notice(file:filename_all(), non_neg_integer()) -> iolist().
 building_notice(Path, Modules) ->
     io_lib:format("prisma: building ~ts (~B modules)...~n", [filename:basename(unicode:characters_to_list(Path)), Modules]).
@@ -199,8 +199,8 @@ building_notice(Path, Modules) ->
 notice(Path, Modules) ->
     io:put_chars(standard_error, building_notice(Path, Modules)).
 
-%% @doc A hash of the sources of an application directory (`src/**/*.erl|hrl`, `include/**/*.hrl`, `lib/**/*.ex`, by relative path),
-%% or `undefined` if it has none. It goes into the `.pplt` when it is made, and tells whoever uses it that the file no longer matches the
+%% @doc A hash of the sources of an application directory (`src/**/*.erl|hrl', `include/**/*.hrl', `lib/**/*.ex', by relative path),
+%% or `undefined' if it has none. It goes into the `.pplt' when it is made, and tells whoever uses it that the file no longer matches the
 %% code. The beams cannot be compared: a dependency is compiled again by whoever uses it, and the beam of the same source is not the same
 %% with another compiler.
 -spec source_hash(file:filename_all()) -> binary() | undefined.
@@ -219,11 +219,11 @@ source_hash(AppDir) ->
             binary:encode_hex(erlang:md5(iolist_to_binary(Parts)), lowercase)
     end.
 
-%% @doc Whether a `.pplt` shipped with a dependency can be trusted for the Erlang that is running and for the code that is there:
+%% @doc Whether a `.pplt' shipped with a dependency can be trusted for the Erlang that is running and for the code that is there:
 %%   * made with the same OTP release, or one of the two before (the beams of a library cannot be loaded from a newer one, nor from
-%%     one more than two releases older: a `.pplt` outside that window is too old or too new);
+%%     one more than two releases older: a `.pplt' outside that window is too old or too new);
 %%   * not stale: if the sources of the dependency are on disk, their hash is the one in the file.
-%% `ok`, or `{error, Reason}` with the reason to tell the user.
+%% `ok', or `{error, Reason}' with the reason to tell the user.
 -spec usable(#prisma_pplt{}, file:filename_all(), binary()) -> ok | {error, term()}.
 usable(#prisma_pplt{otp_release = Made, source_hash = Hash}, ProjectRoot, Name) ->
     case otp_in_window(Made) of
@@ -256,13 +256,13 @@ current_source_hash(ProjectRoot, Name) ->
         [] -> undefined
     end.
 
-%% @doc `<dir>/otp_<release>.pplt`: the PPLT of the OTP applications, one file for the release that is running.
+%% @doc `<dir>/otp_<release>.pplt': the PPLT of the OTP applications, one file for the release that is running.
 -spec otp_cache_path(file:filename_all()) -> string().
 otp_cache_path(CacheDir) ->
     filename:join(unicode:characters_to_list(CacheDir), "otp_" ++ erlang:system_info(otp_release) ++ ".pplt").
 
 %% @doc Loads the PPLT of OTP, or builds it from the beams of the applications and saves it. The applications are
-%% `otp_apps`; a file that is already there is used as it is. Analysing a project adds it only if `otp_apps` is given.
+%% `otp_apps'; a file that is already there is used as it is. Analysing a project adds it only if `otp_apps' is given.
 -spec ensure_otp_pplt([atom()], map()) -> {ok, #prisma_pplt{}} | {error, term()}.
 ensure_otp_pplt(OtpApps, Opts) ->
     CacheDir = maps:get(cache_dir, Opts, default_cache_dir()),
@@ -312,7 +312,7 @@ missing_otp_apps(#prisma_pplt{modules = Mods}, OtpApps) ->
         OtpApps
     ).
 
-%% @doc `<dir>/elixir_<version>.pplt`, for the Elixir that is running (none if there is no Elixir).
+%% @doc `<dir>/elixir_<version>.pplt', for the Elixir that is running (none if there is no Elixir).
 -spec elixir_cache_path(file:filename_all()) -> {ok, string()} | error.
 elixir_cache_path(CacheDir) ->
     case elixir_version() of
@@ -320,7 +320,7 @@ elixir_cache_path(CacheDir) ->
         error -> error
     end.
 
-%% @doc Loads the PPLT of Elixir, or builds it from the beams of the `elixir` application and saves it.
+%% @doc Loads the PPLT of Elixir, or builds it from the beams of the `elixir' application and saves it.
 -spec ensure_elixir_pplt(map()) -> {ok, #prisma_pplt{}} | {error, term()}.
 ensure_elixir_pplt(Opts) ->
     CacheDir = maps:get(cache_dir, Opts, default_cache_dir()),
@@ -385,7 +385,7 @@ build_system_pplt(Apps, Path, Package, Vsn) ->
             {error, {unknown_applications, Missing}}
     end.
 
-%% @doc Resolves, builds/fetches, caches, and merges `.pplt` files for a project's locked dependencies.
+%% @doc Resolves, builds/fetches, caches, and merges `.pplt' files for a project's locked dependencies.
 -spec resolve_project_pplts(file:filename_all(), map()) ->
     {ok, #prisma_pplt{}} | {error, term()}.
 resolve_project_pplts(ProjectRoot, Opts) ->
@@ -546,8 +546,8 @@ sort_deps(Deps) ->
     ByName = maps:from_list([{maps:get(name, D), D} || D <- Deps]),
     [maps:get(K, ByName) || K <- lists:sort(maps:keys(ByName))].
 
-%% @doc Discovers `_build/<env>/lib/<app>/ebin` directories belonging to the project itself,
-%% excluding all external dependencies listed in `rebar.lock` or `mix.lock`.
+%% @doc Discovers `_build/<env>/lib/<app>/ebin' directories belonging to the project itself,
+%% excluding all external dependencies listed in `rebar.lock' or `mix.lock'.
 -spec discover_project_ebins(file:filename_all(), map()) -> [string()].
 discover_project_ebins(ProjectRoot, Opts) ->
     Root = unicode:characters_to_list(ProjectRoot),

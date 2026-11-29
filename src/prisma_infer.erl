@@ -24,7 +24,7 @@
 
 -define(MAX_FIXPOINT_PASSES, 4).
 
-%% @doc Runs fixpoint success-type inference across all functions in `Mod`.
+%% @doc Runs fixpoint success-type inference across all functions in `Mod'.
 -spec infer_module_functions(
     module(),
     #{mfa_key() => {non_neg_integer(), [term()]}},
@@ -70,7 +70,7 @@ is_skipped_table_func(_Mod, _MFA, _IsLeex, _IsYecc) ->
 %% Each pass infers again only the functions that may give another answer: the first one all of them, then those that call (or are) a
 %% function whose type changed in the last pass. The others would give the same type, warnings and call sites as they have: the inference of a
 %% function depends on its own clauses and on the contracts of what it calls, and only the contracts of the functions of the module
-%% change between passes (those of other modules are what their `-spec`s declare). `Callers` maps each function of the module to the
+%% change between passes (those of other modules are what their `-spec's declare). `Callers' maps each function of the module to the
 %% functions that call it.
 fixpoint_loop(Mod, ClausesMap, Contracts, Pass, Dirty, Callers) ->
     put('$prisma_spec_cache', #{}),
@@ -162,7 +162,7 @@ infer_function(Mod, {_M, _F, Arity} = MFA, Clauses, Contract, AllContracts) ->
         local_warnings = lists:usort(Warnings)
     }.
 
-%% @doc Infers per-clause `{Line, ArgTypes, RetType}` for overloaded spec verification.
+%% @doc Infers per-clause `{Line, ArgTypes, RetType}' for overloaded spec verification.
 -spec infer_clause_contracts(atom(), mfa(), [erl_parse:abstract_clause()], map()) ->
     [{non_neg_integer(), [prisma_type:stype()], prisma_type:stype()}].
 infer_clause_contracts(Mod, {_M, _F, Arity} = MFA, Clauses, AllContracts) ->
@@ -321,7 +321,7 @@ bind_pattern({cons, _, H, T}, Expected, Env0) ->
             end
     end;
 bind_pattern({tuple, _, _} = Pattern, {union, Members}, Env0) ->
-    %% only the alternatives the pattern can match bind its variables: `{ok, B}` against `{ok, binary()} | {error, atom()}`
+    %% only the alternatives the pattern can match bind its variables: `{ok, B}' against `{ok, binary()} | {error, atom()}'
     %% makes B a binary, not a binary or an atom
     Bound = [R || {Type, _} = R <- [bind_pattern(Pattern, M, Env0) || M <- Members], Type =/= none],
     case Bound of
@@ -363,7 +363,7 @@ bind_pattern({record, _, RecName, RecFields} = Pattern, Expected, Env) ->
 bind_pattern(_, Expected, Env) ->
     {Expected, Env}.
 
-%% A pattern that is not looked into still binds its variables: they are recorded (as `any`), so that a later pattern knows that
+%% A pattern that is not looked into still binds its variables: they are recorded (as `any'), so that a later pattern knows that
 %% they are bound and compares instead of catching everything.
 bind_bin_elements([], Env) ->
     Env;
@@ -412,7 +412,7 @@ pattern_variables(_) -> [].
 
 bind_map_pat_fields([], Expected, Env, Acc) ->
     %% the keys of the pattern are not all the keys: with nothing known of the scrutinee it is a map, not a map with only those;
-    %% if it matches a struct tag (`__struct__`), preserve that tag so struct updates retain their identity.
+    %% if it matches a struct tag (`__struct__'), preserve that tag so struct updates retain their identity.
     Type = case unresolved(Expected) of
         true ->
             case [F || {exact, {atom_lit, '__struct__'}, {atom_lit, _}} = F <- Acc] of
@@ -512,7 +512,7 @@ apply_guard_conjunction([Test | Rest], Env0, Contracts) ->
     end.
 
 %% What each test of a guard says when it is typed as an expression: a BIF given arguments of the wrong type fails whenever it is
-%% evaluated, even if another alternative of the guard (`P =:= [] orelse hd(P) ...`) can still hold.
+%% evaluated, even if another alternative of the guard (`P =:= [] orelse hd(P) ...') can still hold.
 guard_warnings(MFA, Guards, Env, Contracts) ->
     case is_generated_function(MFA) of
         true ->
@@ -525,7 +525,7 @@ guard_warnings(MFA, Guards, Env, Contracts) ->
     end.
 
 %% A guard test that cannot succeed (a BIF given arguments of the wrong type, say) makes the guard fail, so the clause can
-%% never match: the test is typed as an expression first, and `none` means that it fails.
+%% never match: the test is typed as an expression first, and `none' means that it fails.
 apply_guard_test(Test, Env, Contracts) ->
     case apply_guard_test_typed(Test, Env, Contracts) of
         unreachable -> unreachable;
@@ -629,7 +629,7 @@ apply_guard_test_refining({op, _, Op, Lit, {var, _, V}}, Env, _Contracts)
         error -> {ok, Env}
     end;
 apply_guard_test_refining({op, _, '==', {var, _, V}, {integer, _, I}}, Env, _Contracts) ->
-    %% `==` compares numbers by value: X == 0 also holds for 0.0
+    %% `==' compares numbers by value: X == 0 also holds for 0.0
     refine_var(V, {union, [{int_lit, I}, float]}, Env);
 apply_guard_test_refining({op, _, Op, {var, _, V}, Lit}, Env, _Contracts)
   when Op =:= '=:='; Op =:= '==' ->
@@ -648,9 +648,9 @@ apply_guard_test_refining({atom, _, false}, _Env, _Contracts) ->
 apply_guard_test_refining(_, Env, _Contracts) ->
     {ok, Env}.
 
-%% `V > N`, `V >= N`, `V < N`, `V =< N`. Floats qualify as well as integers, and in the term order (numbers < atoms < ...),
-%% every non-number is greater than any integer: so `>` and `>=` say nothing about V unless it is known to be a number,
-%% whereas `<` and `=<` are only true of numbers.
+%% `V > N', `V >= N', `V < N', `V =< N'. Floats qualify as well as integers, and in the term order (numbers < atoms < ...),
+%% every non-number is greater than any integer: so `>' and `>=' say nothing about V unless it is known to be a number,
+%% whereas `<' and `=<' are only true of numbers.
 refine_compare_int(V, Op, N, Env) ->
     Prev = maps:get(V, Env, any),
     IsConcrete = Prev =/= any andalso not (is_tuple(Prev) andalso element(1, Prev) =:= var),
@@ -751,7 +751,7 @@ refine_var(V, Type, Env) ->
     end.
 
 %% The environment after several alternatives: a variable keeps a type only if every alternative constrains it (one that
-%% does not leaves it unconstrained, which is `any`, not nothing).
+%% does not leaves it unconstrained, which is `any', not nothing).
 join_envs([First | Rest]) ->
     maps:fold(
         fun(K, V, Acc) ->
@@ -818,7 +818,7 @@ infer_expr(Mod, MFA, {cons, _, H, T}, Env0, Contracts, Warns0, Sites0) ->
     end;
 infer_expr(Mod, MFA, {map, _, Fields}, Env0, Contracts, Warns0, Sites0) ->
     {MapFields, Env1, Warns1, Sites1} = infer_map_fields(Mod, MFA, Fields, Env0, Contracts, Warns0, Sites0, []),
-    %% `#{k => V}` has the key k: a literal key is a required field of the type, not an optional one
+    %% `#{k => V}' has the key k: a literal key is a required field of the type, not an optional one
     Exact = [case F of {assoc, {atom_lit, _} = K, V} -> {exact, K, V};
                        {assoc, {int_lit, _} = K, V} -> {exact, K, V};
                        _ -> F end || F <- MapFields],
@@ -902,7 +902,7 @@ infer_expr(Mod, MFA, {'case', Anno, Scrutinee, Clauses}, Env0, Contracts, Warns0
             end,
             {Type, EnvOut, Note ++ Kept ++ Warns1, Sites2}
     end;
-%% The body of a branch of a case on the system, marked by `mark_clauses/2`.
+%% The body of a branch of a case on the system, marked by `mark_clauses/2'.
 infer_expr(Mod, MFA, {'$env_branch', _, Body, Status}, Env, Contracts, Warns0, Sites0) ->
     {Type, EnvOut, Warns, Sites} = infer_body(Mod, MFA, Body, tag_env(Env, environment), Contracts, Warns0, Sites0),
     Out = restore_tag(EnvOut, Env),
@@ -918,10 +918,10 @@ infer_expr(Mod, MFA, {call, Anno, Target, Args}, Env0, Contracts, Warns00, Sites
     {Warns0, Sites0} = infer_target_effects(Mod, MFA, Target, Env0, Contracts, Warns00, Sites00),
     {ArgTypes, Env1, Warns1, Sites1} = infer_expr_list(Mod, MFA, Args, Env0, Contracts, Warns0, Sites0),
     infer_call(Mod, MFA, Anno, Target, Args, ArgTypes, Env1, Contracts, Warns1, Sites1);
-%% The constructs below used to be answered `any` without looking inside, so a call in a fun, a try, a comprehension or a
+%% The constructs below used to be answered `any' without looking inside, so a call in a fun, a try, a comprehension or a
 %% record field was never checked. They are looked into for warnings and call sites only: what is bound inside does not
-%% reach the code that follows, and the result stays `any` (a fun typed `any_fun` is not consistent with a declared
-%% `fun((A) -> B)`, which Prisma's own code showed on the first run).
+%% reach the code that follows, and the result stays `any' (a fun typed `any_fun' is not consistent with a declared
+%% `fun((A) -> B)', which Prisma's own code showed on the first run).
 infer_expr(Mod, MFA, {'fun', _, {clauses, Clauses}}, Env, Contracts, Warns0, Sites0) ->
     {FunType, Warns, Sites} = infer_fun_expr(Mod, MFA, Clauses, Env, Contracts, Warns0, Sites0),
     {FunType, Env, Warns, Sites};
@@ -1005,8 +1005,8 @@ contains_remote_call(T) when is_tuple(T) -> lists:any(fun contains_remote_call/1
 contains_remote_call(L) when is_list(L) -> lists:any(fun contains_remote_call/1, L);
 contains_remote_call(_) -> false.
 
-%% The value of an expression that only looks at the system that runs the analysis, or `unknown`: the OTP release, the comparisons and
-%% boolean operators over it, and `function_exported/3` of a module that can be loaded here.
+%% The value of an expression that only looks at the system that runs the analysis, or `unknown': the OTP release, the comparisons and
+%% boolean operators over it, and `function_exported/3' of a module that can be loaded here.
 env_value({atom, _, A}) -> {ok, A};
 env_value({integer, _, I}) -> {ok, I};
 env_value({string, _, S}) -> {ok, S};
@@ -1055,7 +1055,7 @@ env_value(_) ->
     unknown.
 
 %% Wraps the body of each clause of a case on the system: a clause that the known value takes stays as it is (it is checked like any
-%% other); one that it does not take, or that comes after a clause that takes it, is `not_taken`; and every clause is `uncertain` when the value
+%% other); one that it does not take, or that comes after a clause that takes it, is `not_taken'; and every clause is `uncertain' when the value
 %% is not known, or the pattern or the guard cannot be decided.
 mark_clauses(Clauses, Mode) ->
     mark_clauses(Clauses, Mode, false, []).
@@ -1089,7 +1089,7 @@ pattern_match([{string, _, S}], V) -> V =:= S;
 pattern_match([{var, _, _}], _) -> true;
 pattern_match(_, _) -> uncertain.
 
-%% How the code protects a call, kept in the environment under a key that no variable has. `environment` wins over the `try` ones.
+%% How the code protects a call, kept in the environment under a key that no variable has. `environment' wins over the `try' ones.
 tag_env(Env, Tag) ->
     case maps:get('$call_tag', Env, undefined) of
         environment -> Env;
@@ -1109,7 +1109,7 @@ site(Env, Line, MFA, ArgTypes) ->
     end.
 
 %% Whether an expression looks at what the running system has, so what it decides is not decided by the code: the calls below
-%% (and comparisons or `andalso`/`orelse` of them).
+%% (and comparisons or `andalso'/`orelse' of them).
 depends_on_the_system({call, _, {remote, _, {atom, _, M}, {atom, _, F}}, Args}) ->
     lists:member({M, F}, [{erlang, function_exported}, {erlang, is_builtin}, {erlang, system_info}, {erlang, module_loaded},
                           {os, type}, {os, version}, {code, ensure_loaded}, {code, is_loaded}, {code, which}])
@@ -1123,8 +1123,8 @@ depends_on_the_system(L) when is_list(L) ->
 depends_on_the_system(_) ->
     false.
 
-%% What a `try` catches that matters for a call to a missing function (`error:undef`): `undef_handled` if a clause says so, `any_handled`
-%% if a clause takes any error (`error:_`, `_:_`, `C:R`), `none` otherwise. A clause with a guard is not counted.
+%% What a `try' catches that matters for a call to a missing function (`error:undef'): `undef_handled' if a clause says so, `any_handled'
+%% if a clause takes any error (`error:_', `_:_', `C:R'), `none' otherwise. A clause with a guard is not counted.
 catches(CatchClauses) ->
     Kinds = [catch_kind(C) || C <- CatchClauses],
     case lists:member(undef_handled, Kinds) of
@@ -1153,8 +1153,8 @@ class_may_be_error({atom, _, error}) -> true;
 class_may_be_error({var, _, _}) -> true;
 class_may_be_error(_) -> false.
 
-%% What is computed to find out which function is called: the module and the function of `M:F(...)` when they are not literals
-%% (the log macros expand to `(logger_mod()):log(...)`), or the expression that is called, `(f())(X)`.
+%% What is computed to find out which function is called: the module and the function of `M:F(...)' when they are not literals
+%% (the log macros expand to `(logger_mod()):log(...)'), or the expression that is called, `(f())(X)'.
 infer_target_effects(_Mod, _MFA, {atom, _, _}, _Env, _Contracts, Warns, Sites) ->
     {Warns, Sites};
 infer_target_effects(_Mod, _MFA, {var, _, _}, _Env, _Contracts, Warns, Sites) ->
@@ -1204,8 +1204,8 @@ check_bin_sizes(Mod, MFA, [{bin_element, Anno, _Expr, Size, _} | Rest], Env, Con
 record_field_exprs(Fields) ->
     [Expr || {record_field, _, _Key, Expr} <- Fields].
 
-%% Clauses whose patterns are matched against something unknown (catch, receive, the `of` of a try): each pattern
-%% binds its variables to `any`, the guard is applied, the body is inferred; nothing flows out and nothing is reported
+%% Clauses whose patterns are matched against something unknown (catch, receive, the `of' of a try): each pattern
+%% binds its variables to `any', the guard is applied, the body is inferred; nothing flows out and nothing is reported
 %% about the clauses themselves.
 infer_nested_clauses_typed(Mod, MFA, Clauses, Env0, Contracts, Warns0, Sites0) ->
     {TypesRev, Warns, Sites} = lists:foldl(
@@ -1232,7 +1232,7 @@ infer_nested_clauses_typed(Mod, MFA, Clauses, Env0, Contracts, Warns0, Sites0) -
         end, {[], Warns0, Sites0}, Clauses),
     {lists:reverse(TypesRev), Warns, Sites}.
 
-%% [Template || Qualifiers]: generators bind their pattern to `any`, filters are expressions, the template is inferred last.
+%% [Template || Qualifiers]: generators bind their pattern to `any', filters are expressions, the template is inferred last.
 infer_comprehension(Mod, MFA, Template, Qualifiers, Env0, Contracts, Warns0, Sites0) ->
     {Env, IsNonEmpty, Warns1, Sites1} = lists:foldl(
         fun({Gen, GAnno, Pat, Source}, {E, NE, W, S}) when Gen =:= generate; Gen =:= generate_strict ->
@@ -1304,7 +1304,7 @@ infer_binop(MFA, Anno, Op, LAst, LType, RAst, RType, Env0, Warns, Sites)
             {none, Env0, [make_warning(discrepancy, MFA, Anno, Msg) | Warns], Sites};
         false ->
             Env1 = constrain_ast_var(LAst, number, constrain_ast_var(RAst, number, Env0)),
-            %% an operand that is `any` may be a float or an integer: the result is unknown too, not `number`
+            %% an operand that is `any' may be a float or an integer: the result is unknown too, not `number'
             Ret = case LType =:= any orelse RType =:= any of
                 true when LM =/= float, RM =/= float -> any;
                 _ -> arith_result_type(Op, LM, RM)
@@ -1341,8 +1341,8 @@ infer_binop(MFA, Anno, Op, LAst, LType, RAst, RType, Env0, Warns, Sites)
             Env1 = constrain_ast_var(LAst, integer, constrain_ast_var(RAst, integer, Env0)),
             {integer, Env1, Warns, Sites}
     end;
-%% `andalso` / `orelse` short-circuit: only the left operand has to be a boolean, and the result is the right operand
-%% (any term) when the left one does not decide: `A andalso B` is `false | B`, `A orelse B` is `true | B`.
+%% `andalso' / `orelse' short-circuit: only the left operand has to be a boolean, and the result is the right operand
+%% (any term) when the left one does not decide: `A andalso B' is `false | B', `A orelse B' is `true | B'.
 infer_binop(MFA, Anno, Op, LAst, LType, _RAst, RType, Env0, Warns, Sites)
   when Op =:= 'andalso'; Op =:= 'orelse' ->
     case prisma_type:meet(LType, boolean) of
@@ -1577,9 +1577,9 @@ infer_unop(_MFA, _Anno, _Op, _ArgAst, _ArgType, Env, Warns, Sites) ->
 %% [H | T] is a proper list only when T is known to be one. Anything else (an integer, a map, or an unknown term,
 %% which may be one of those) can end the chain in a non-list, as in [Index | Header]: a maybe-improper list.
 cons_type(HType, {union, Members}) ->
-    %% The members that are proper lists make one `nonempty_list` together (their elements joined); only the others (an improper
-    %% list, an integer, `any`...) each give their own type. Distributing over every member made the type grow with each
-    %% pass of the inference of a recursive function: `ne(A) | ne(B)` is not merged, so K clauses gave K, K^2, K^3 members.
+    %% The members that are proper lists make one `nonempty_list' together (their elements joined); only the others (an improper
+    %% list, an integer, `any'...) each give their own type. Distributing over every member made the type grow with each
+    %% pass of the inference of a recursive function: `ne(A) | ne(B)' is not merged, so K clauses gave K, K^2, K^3 members.
     {Proper, Other} = lists:partition(fun proper_tail/1, Members),
     ProperPart = case Proper of
         [] -> [];
@@ -1603,14 +1603,14 @@ proper_cons(HType, TType) ->
     end,
     {nonempty_list, ElemJoin}.
 
-%% Is every value of the type a proper list? `any` and type variables are not known to be.
+%% Is every value of the type a proper list? `any' and type variables are not known to be.
 proper_tail(nil) -> true;
 proper_tail({list, _}) -> true;
 proper_tail({nonempty_list, _}) -> true;
 proper_tail({union, Members}) -> lists:all(fun proper_tail/1, Members);
 proper_tail(_) -> false.
 
-%% The type of `-X` when X has the given numeric type (anything not modelled is just `number`).
+%% The type of `-X' when X has the given numeric type (anything not modelled is just `number').
 -spec negate_type(prisma_type:stype()) -> prisma_type:stype().
 negate_type(none) -> none;
 negate_type({int_lit, I}) -> {int_lit, -I};
@@ -1851,7 +1851,7 @@ infer_case(Mod, MFA, Anno, ScrutType, Clauses, Env0, Contracts, Warns0, Sites0, 
             {JoinedRet, JoinedEnv, Warns1, Sites1}
     end.
 
-%% The environment of a clause whose single pattern is matched against what is left of the scrutinee; `none` if nothing is left.
+%% The environment of a clause whose single pattern is matched against what is left of the scrutinee; `none' if nothing is left.
 bind_clause_pattern([SinglePat], Remaining, Env0) ->
     case bind_pattern(SinglePat, Remaining, Env0) of
         {none, _} -> none;
@@ -1875,7 +1875,7 @@ subtract_pattern(Remaining, [SinglePat], Env) ->
 subtract_pattern(Remaining, _, _Env) ->
     Remaining.
 
-%% Atoms, numbers, strings, tuples and lists of those, `_`, and variables that are new (not bound before: the environment holds
+%% Atoms, numbers, strings, tuples and lists of those, `_', and variables that are new (not bound before: the environment holds
 %% every variable that a pattern has bound).
 closed_pattern({var, _, '_'}, _Env) -> true;
 closed_pattern({var, _, Name}, Env) -> not maps:is_key(Name, Env);
@@ -1907,7 +1907,7 @@ subtract_covered(Remaining, PatType) ->
         false -> Remaining
     end.
 
-%% Does a pattern of type P take every value of type M? `any` in the pattern (a variable) takes anything; an unknown in M (an `any`
+%% Does a pattern of type P take every value of type M? `any' in the pattern (a variable) takes anything; an unknown in M (an `any'
 %% or an unresolved name) is taken only by an equal one.
 covers(any, _) -> true;
 covers(_, none) -> true;
@@ -2392,8 +2392,8 @@ infer_yecc_helper_call(Mod, CalleeMFA, ArgTypes, LocalClauses, Contracts) ->
         _ -> {ok, prisma_type:normalize_union(Rets)}
     end.
 
-%% The return type that the specs of a function declare (`any` if there is none or it says nothing). Names that cannot be resolved
-%% here (`t()`, `other:t()`, an opaque, a type variable) are unknown, not impossible: a pattern does not match against them.
+%% The return type that the specs of a function declare (`any' if there is none or it says nothing). Names that cannot be resolved
+%% here (`t()', `other:t()', an opaque, a type variable) are unknown, not impossible: a pattern does not match against them.
 -spec declared_return([prisma_type:stype()], non_neg_integer()) -> prisma_type:stype().
 declared_return(Specs, Arity) ->
     declared_return(Specs, Arity, []).
@@ -2490,7 +2490,7 @@ erase_unresolved({nonempty_list, E}) -> {nonempty_list, erase_unresolved(E)};
 erase_unresolved({improper_list, E, T}) -> {improper_list, erase_unresolved(E), erase_unresolved(T)};
 erase_unresolved({map, Fields}) ->
     Erased = [{Kind, erase_unresolved(K), erase_unresolved(V)} || {Kind, K, V} <- Fields],
-    %% a required key that was a type variable (`#{Key := Value, _ => _}`, maps:update/3) is unknown, not "some key": the map is just a map
+    %% a required key that was a type variable (`#{Key := Value, _ => _}', maps:update/3) is unknown, not "some key": the map is just a map
     case lists:any(fun({exact, any, _}) -> true; (_) -> false end, Erased) of
         true -> any_map;
         false -> {map, Erased}
@@ -2606,10 +2606,10 @@ apply_callee_signature(CallerMFA, Line, CalleeMFA, ArgAsts, ActualArgs, Expected
 is_union_type({union, _}) -> true;
 is_union_type(_) -> false.
 
-%% `Narrow`: an argument that is a variable takes the type the callee expects. When the callee has no `-spec` and what it expects is a
-%% union (a function with clauses for a tuple, `none` and a map), that was inferred from the callee's own clauses and is wider than
+%% `Narrow': an argument that is a variable takes the type the callee expects. When the callee has no `-spec' and what it expects is a
+%% union (a function with clauses for a tuple, `none' and a map), that was inferred from the callee's own clauses and is wider than
 %% what the caller really passes: a variable that nothing is known of must not become that union, because a later call that
-%% needs a map would find `none` and a tuple in it. A single type (`integer`) is still taken: it is how the parameters of a function
+%% needs a map would find `none' and a tuple in it. A single type (`integer') is still taken: it is how the parameters of a function
 %% are inferred.
 apply_callee_signature(CallerMFA, Line, CalleeMFA, ArgAsts, ActualArgs, ExpectedArgs, RetType, Env0, Warns0, Sites, Narrow) ->
     case check_call_site(CallerMFA, Line, CalleeMFA, lists:zip(ActualArgs, ExpectedArgs)) of
@@ -2667,7 +2667,7 @@ check_call_site(CallerMFA, Line, {CM, CF, CA}, ZipArgs) ->
     ),
     lists:reverse(Warns).
 
-%% The value of `L andalso R` / `L orelse R` given what L may be.
+%% The value of `L andalso R' / `L orelse R' given what L may be.
 short_circuit_type(Op, LType, RType) ->
     {Deciding, Passes} = case Op of
         'andalso' -> {{atom_lit, false}, {atom_lit, true}};
@@ -2755,7 +2755,7 @@ bif_signature(length, 1) -> {ok, [{list, any}], non_neg_integer};
 bif_signature(map_get, 2) -> {ok, [any, any_map], any};
 bif_signature(binary_part, 2) -> {ok, [{binary, 0, 8}, {tuple, [non_neg_integer, integer]}], {binary, 0, 8}};
 bif_signature(binary_part, 3) -> {ok, [{binary, 0, 8}, non_neg_integer, integer], {binary, 0, 8}};
-%% BIFs that always return integers. Arguments are left as `any`: their types are checked against the spec of the BIF elsewhere.
+%% BIFs that always return integers. Arguments are left as `any': their types are checked against the spec of the BIF elsewhere.
 bif_signature(iolist_size, 1) -> {ok, [any], non_neg_integer};
 bif_signature(iolist_to_binary, 1) -> {ok, [any], {binary, 0, 8}};
 bif_signature(size, 1) -> {ok, [any], non_neg_integer};
@@ -3407,7 +3407,7 @@ update_map_type(Base, NewFields) ->
         false -> {map, lists:usort(NewFields)}
     end.
 
-%% @doc Extracts `{CategoryAtom => TokenType}` from a leex lexer module's `yyaction/5` contract.
+%% @doc Extracts `{CategoryAtom => TokenType}' from a leex lexer module's `yyaction/5' contract.
 -spec extract_leex_token_map(module(), #{mfa_key() => #func_contract{}}) -> #{atom() => prisma_type:stype()}.
 extract_leex_token_map(Mod, Contracts) ->
     case maps:find({Mod, yyaction, 5}, Contracts) of

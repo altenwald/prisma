@@ -1,4 +1,4 @@
-%% @doc Mix task (`mix prisma.lsp`): starts the Prisma Language Server (LSP).
+%% @doc Mix task (`mix prisma.lsp'): starts the Prisma Language Server (LSP).
 -module('Elixir.Mix.Tasks.Prisma.Lsp').
 
 -moduledoc """

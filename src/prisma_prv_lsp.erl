@@ -1,4 +1,4 @@
-%% @doc Rebar3 provider for `rebar3 prisma lsp`.
+%% @doc Rebar3 provider for `rebar3 prisma lsp'.
 -module(prisma_prv_lsp).
 
 -export([
@@ -11,7 +11,7 @@
 -define(NAMESPACE, prisma).
 -define(DEPS, []).
 
-%% @doc Registers the `prisma lsp` provider with Rebar3.
+%% @doc Registers the `prisma lsp' provider with Rebar3.
 -spec init(term()) -> {ok, term()}.
 init(State) ->
     case code:ensure_loaded(providers) of

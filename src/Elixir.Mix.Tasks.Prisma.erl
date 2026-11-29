@@ -1,7 +1,7 @@
-%% @doc Mix task (`mix prisma`) compiled directly as a BEAM module for Elixir projects.
+%% @doc Mix task (`mix prisma') compiled directly as a BEAM module for Elixir projects.
 %%
-%% Automatically resolves `_build/<env>/lib/<app>/ebin` paths for the project's
-%% own applications while caching locked dependencies as `.pplt` files.
+%% Automatically resolves `_build/<env>/lib/<app>/ebin' paths for the project's
+%% own applications while caching locked dependencies as `.pplt' files.
 -module('Elixir.Mix.Tasks.Prisma').
 
 -moduledoc """
@@ -117,7 +117,7 @@ run(RawArgs) ->
             erlang:halt(1)
     end.
 
-%% @private Reads `:prisma` options from `mix.exs` project config if loaded.
+%% @private Reads `:prisma' options from `mix.exs' project config if loaded.
 read_mix_project_config() ->
     case code:ensure_loaded('Elixir.Mix.Project') of
         {module, MixProject} ->
@@ -134,7 +134,7 @@ read_mix_project_config() ->
             #{}
     end.
 
-%% @doc Parses `:prisma` configuration keyword list from `mix.exs`.
+%% @doc Parses `:prisma' configuration keyword list from `mix.exs'.
 -spec parse_mix_config([term()]) -> map().
 parse_mix_config(Conf) ->
     lists:foldl(
@@ -158,7 +158,7 @@ parse_mix_config(Conf) ->
         Conf
     ).
 
-%% @doc Parses CLI arguments passed to `mix prisma`.
+%% @doc Parses CLI arguments passed to `mix prisma'.
 -spec parse_args([binary() | string()]) -> map().
 parse_args(RawArgs) ->
     StrArgs = [unicode:characters_to_list(A) || A <- RawArgs],
@@ -222,12 +222,12 @@ parse_mode("discrepancy") -> discrepancy;
 parse_mode(<<"discrepancy">>) -> discrepancy;
 parse_mode(_) -> hybrid.
 
-%% @doc Resolves Mix `_build/<env>/lib/<app>/ebin` directories for the project's own apps.
+%% @doc Resolves Mix `_build/<env>/lib/<app>/ebin' directories for the project's own apps.
 -spec resolve_ebin_dirs([file:filename_all()]) -> [string()].
 resolve_ebin_dirs(Targets) ->
     resolve_ebin_dirs(Targets, #{}).
 
-%% @doc Resolves Mix `_build/<env>/lib/<app>/ebin` directories using `Opts`, excluding locked dependencies.
+%% @doc Resolves Mix `_build/<env>/lib/<app>/ebin' directories using `Opts', excluding locked dependencies.
 -spec resolve_ebin_dirs([file:filename_all()], map()) -> [string()].
 resolve_ebin_dirs([_ | _] = ExplicitTargets, _Opts) ->
     [unicode:characters_to_list(T) || T <- ExplicitTargets];

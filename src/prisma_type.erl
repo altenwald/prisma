@@ -36,7 +36,7 @@
     type_lookup_fun/0
 ]).
 
-%% @typedoc Normalized type term stored in `.pplt` files and used by the checker.
+%% Normalized type term stored in `.pplt' files and used by the checker.
 -type map_field() :: {exact | assoc, stype(), stype()}.
 
 -type stype() ::
@@ -79,7 +79,7 @@
 
 -type type_lookup_fun() :: fun((type_key()) -> {ok, #type_decl{}} | error).
 
-%% @doc Converts an Erlang Abstract Format type AST into a canonical `stype()`.
+%% @doc Converts an Erlang Abstract Format type AST into a canonical `stype()'.
 -spec from_abstract(term()) -> stype().
 from_abstract({ann_type, _, [_Var, Type]}) ->
     from_abstract(Type);
@@ -163,7 +163,7 @@ from_abstract({type, _, Name, Args}) ->
 from_abstract(_) ->
     any.
 
-%% @doc Builds a `#type_decl{}` record from an abstract type attribute.
+%% @doc Builds a `#type_decl{}' record from an abstract type attribute.
 -spec from_type_attr(module(), type | opaque | nominal, {atom(), term(), [term()]}) ->
     #type_decl{}.
 from_type_attr(Mod, Kind, {Name, BodyAst, ParamAsts}) ->
@@ -184,7 +184,7 @@ normalize_union([]) ->
 normalize_union([{union, _} | _] = Types) ->
     normalize_union_general(Types);
 normalize_union([T]) ->
-    %% what the general path gives for a single type that is not a union (including `none` and `any`)
+    %% what the general path gives for a single type that is not a union (including `none' and `any')
     T;
 normalize_union([T, T]) ->
     T;
@@ -208,8 +208,8 @@ normalize_union_general(Types) ->
             end
     end.
 
-%% @doc Bounds an inferred type: nesting deeper than a few levels, and unions with too many members, become `any` (or `atom` /
-%% `integer` for a crowd of literals). The result is always a supertype, so nothing that holds of the original stops holding.
+%% @doc Bounds an inferred type: nesting deeper than a few levels, and unions with too many members, become `any' (or `atom' /
+%% `integer' for a crowd of literals). The result is always a supertype, so nothing that holds of the original stops holding.
 %% Without it the type that the inference of a recursive function builds can contain the whole previous pass of itself several
 %% times over: one module (an AMQP table parser) reached 48,000 million words once written out, from 9,000 words of memory.
 -spec widen(stype()) -> stype().
@@ -261,7 +261,7 @@ collapse_members(Members) ->
         Other -> Other
     end.
 
-%% `<<_:B, _:_*U>>` holds the sizes B, B+U, B+2U, ... (only B when U is 0): the meet is the sizes that both allow.
+%% `<<_:B, _:_*U>>' holds the sizes B, B+U, B+2U, ... (only B when U is 0): the meet is the sizes that both allow.
 meet_binary(B1, 0, B2, U2) -> meet_binary_exact(B1, B2, U2);
 meet_binary(B1, U1, B2, 0) -> meet_binary_exact(B2, B1, U1);
 meet_binary(B1, U1, B2, U2) ->
@@ -285,7 +285,7 @@ join(T1, T2) ->
     normalize_union([T1, T2]).
 
 %% @doc Computes the greatest lower bound (intersection) of two types.
-%% Returns `none` when the two types are provably disjoint.
+%% Returns `none' when the two types are provably disjoint.
 -spec meet(stype(), stype()) -> stype().
 meet(none, _) -> none;
 meet(_, none) -> none;
@@ -319,9 +319,9 @@ meet(T1, T2) ->
         false -> meet_non_numeric(T1, T2)
     end.
 
-%% @doc Checks the gradual subtyping relation `Sub <~ Super`.
+%% @doc Checks the gradual subtyping relation `Sub <~ Super'.
 %%
-%% Dynamic types (`any`, type variables, recursive refs) are consistent with
+%% Dynamic types (`any', type variables, recursive refs) are consistent with
 %% all types, while unions, maps, records, lists, and opaques are checked strictly.
 -spec consistent_subtype(stype(), stype()) -> boolean().
 consistent_subtype(any, _) -> true;
@@ -647,7 +647,7 @@ meet_non_numeric({map, F1}, {map, F2}) ->
     meet_map_fields(F1, F2);
 meet_non_numeric({fun_type, A1, R1}, {fun_type, A2, R2}) when length(A1) =:= length(A2) ->
     ArgMeets = [meet(X, Y) || {X, Y} <- lists:zip(A1, A2)],
-    %% a function that never returns (`none`, `no_return()`) fits any return type: the bottom type is not a clash
+    %% a function that never returns (`none', `no_return()') fits any return type: the bottom type is not a clash
     RetMeet = case {R1, R2} of
         {none, _} -> none;
         {_, none} -> none;
@@ -666,8 +666,8 @@ meet_non_numeric(_, _) ->
     none.
 
 %% maybe_improper_list(E1, T1) intersected with a proper list of E2 (or a non-empty one). The chain has to end inside a
-%% list, so the tail is T1 met with [E2]. That is exact for `list`. The type language has no non-empty improper
-%% list, so for `nonempty_list` and a tail that may itself be a list the result also holds [] (a safe superset).
+%% list, so the tail is T1 met with [E2]. That is exact for `list'. The type language has no non-empty improper
+%% list, so for `nonempty_list' and a tail that may itself be a list the result also holds [] (a safe superset).
 meet_improper_with_list(E1, T1, E2, Kind) ->
     case meet(E1, E2) of
         none ->
@@ -698,7 +698,7 @@ meet_improper(E, E1, T1, E2, T2, Depth) ->
     case Depth =:= 0 andalso too_big(T1, T2) of
         true ->
             %% Two big unions of chains (what a parser that conses onto unknown tails infers): the exact meet costs more than
-            %% it is worth (building the PPLT of OTP's `calendar` did not end), and the answer can be larger than its
+            %% it is worth (building the PPLT of OTP's `calendar' did not end), and the answer can be larger than its
             %% operands. The meet is included in each of them: the smaller one is a safe superset.
             smaller({improper_list, E1, T1}, {improper_list, E2, T2});
         false ->
@@ -713,7 +713,7 @@ meet_improper(E, E1, T1, E2, T2, Depth) ->
 
 %% The meet of two unions is the meet of every pair of members, and the members of a union of structured types are structured
 %% types with unions inside: past a number of pairs the exact answer is not worth it (the inference that builds parser-like
-%% types did not end in `file_sorter`). The meet is included in each operand, so the smaller one is a safe superset. A union
+%% types did not end in `file_sorter'). The meet is included in each operand, so the smaller one is a safe superset. A union
 %% of literals only is never cut: it is cheap and a spec may list a hundred of them.
 too_many_pairs(Members, Other) ->
     Pairs = length(Members) * case Other of {union, Ms} -> length(Ms); _ -> 1 end,
@@ -737,7 +737,7 @@ meet_tail(T, E, Tail) ->
     meet(T, {improper_list, E, Tail}).
 
 %% A tuple is a value of a record type when its first element can be the record's name. The arity and the position of each
-%% field are not known here: `{record, Name, Fields}` only lists the fields that the type mentions (`#r{}` lists none),
+%% field are not known here: `{record, Name, Fields}' only lists the fields that the type mentions (`#r{}' lists none),
 %% so nothing more can be checked without the record definition.
 meet_tuple_with_record(Tag, Name, Record) ->
     case meet(Tag, {atom_lit, Name}) of
@@ -775,7 +775,7 @@ has_split_union({union, _}) -> true;
 has_split_union({tuple, Elems}) -> lists:any(fun has_split_union/1, Elems);
 has_split_union(_) -> false.
 
-%% Every way of choosing one member of each union element of a tuple, or `too_many` past 32.
+%% Every way of choosing one member of each union element of a tuple, or `too_many' past 32.
 tuple_combinations(Elems) ->
     Options = [tuple_elem_options(E) || E <- Elems],
     case lists:member(too_many, Options) of
@@ -826,7 +826,7 @@ meet_map_fields(F1, F2) ->
         false -> {map, lists:usort(F1 ++ F2)}
     end.
 
-%% @doc Substitutes type variables (`{var, Name}`) according to `Env`.
+%% @doc Substitutes type variables (`{var, Name}') according to `Env'.
 -spec substitute(stype(), #{atom() => stype()}) -> stype().
 substitute(Type, Env) when map_size(Env) =:= 0 ->
     Type;
@@ -865,7 +865,7 @@ substitute({recursive_ref, Key, Args}, Env) ->
 substitute(Other, _Env) ->
     Other.
 
-%% @doc Replaces bounded type variables in a `bounded_fun` with their constraint types.
+%% @doc Replaces bounded type variables in a `bounded_fun' with their constraint types.
 -spec unfold_bounded_fun(stype()) -> stype().
 unfold_bounded_fun({bounded_fun, Args, Ret, Constraints}) ->
     ResolvedEnv = resolve_constraint_fixpoint(Constraints),
@@ -1182,12 +1182,12 @@ builtin_remote_type('Elixir.MapSet', t, [ValType], _Key) ->
 builtin_remote_type(_Mod, _Name, _Args, Key) ->
     {error, {undefined_type, Key}}.
 
-%% @doc Pretty-prints a normalized `stype()` using auto-detected language syntax.
+%% @doc Pretty-prints a normalized `stype()' using auto-detected language syntax.
 -spec format(stype()) -> binary().
 format(Type) ->
     format(Type, #{}).
 
-%% @doc Pretty-prints a normalized `stype()` with options (e.g. `#{lang => elixir | erlang}`).
+%% @doc Pretty-prints a normalized `stype()' with options (e.g. `#{lang => elixir | erlang}').
 -spec format(stype(), map()) -> binary().
 format(Type, Opts) ->
     Lang = maps:get(lang, Opts, auto),
@@ -1197,7 +1197,7 @@ format(Type, Opts) ->
     end,
     iolist_to_binary(format_type(Type, EffectiveLang)).
 
-%% @doc Strips the Elixir prefix (`Elixir.`) from module names when present.
+%% @doc Strips the Elixir prefix (`Elixir.') from module names when present.
 -spec clean_module(term()) -> string().
 clean_module(Mod) when is_atom(Mod) ->
     Bin = atom_to_binary(Mod, utf8),

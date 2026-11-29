@@ -1,4 +1,4 @@
-%% @doc Mix task (`mix prisma.build`): compiles the project and writes the `.pplt` that a library publishes.
+%% @doc Mix task (`mix prisma.build'): compiles the project and writes the `.pplt' that a library publishes.
 -module('Elixir.Mix.Tasks.Prisma.Build').
 
 -moduledoc """
@@ -33,7 +33,7 @@ Add the file to what you upload to Hex (`files:` in `mix.exs`), and run this tas
 '__mix_recompile__?'() ->
     false.
 
-%% @doc Compiles the project and writes its `.pplt`.
+%% @doc Compiles the project and writes its `.pplt'.
 -spec run([binary() | string()]) -> ok.
 run(_RawArgs) ->
     case code:ensure_loaded('Elixir.Mix.Task') of

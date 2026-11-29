@@ -1,7 +1,7 @@
 %% @doc Static analysis diagnostics for Erlang and Elixir files in the Language Server.
 %%
 %% Analyzes documents statically without loading bytecode into memory or executing
-%% module code, preventing `-on_load` or other side-effects from firing.
+%% module code, preventing `-on_load' or other side-effects from firing.
 -module(prisma_lsp_diagnostics).
 
 -include("prisma.hrl").
@@ -12,7 +12,7 @@
     ensure_elixir/0
 ]).
 
-%% @doc Analyzes a document identified by `Uri` with optional `Text` content and language id.
+%% @doc Analyzes a document identified by `Uri' with optional `Text' content and language id.
 -spec analyze(binary(), binary(), binary() | undefined, #prisma_pplt{}) -> [map()].
 analyze(Uri, LangId, TextOpt, Pplt) ->
     Path = uri_to_path(Uri),

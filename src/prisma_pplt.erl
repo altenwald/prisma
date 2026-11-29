@@ -1,4 +1,4 @@
-%% @doc Manages portable, path-independent Prisma PPLT files (`.pplt`).
+%% @doc Manages portable, path-independent Prisma PPLT files (`.pplt').
 %%
 %% Supports building a PPLT from BEAM files, encoding/decoding compressed
 %% binaries, merging multiple PPLTs in memory, and resolving remote/opaque types.
@@ -28,12 +28,12 @@
     modules/1
 ]).
 
-%% @doc Creates an empty `#prisma_pplt{}` for the current OTP release.
+%% @doc Creates an empty `#prisma_pplt{}' for the current OTP release.
 -spec new() -> #prisma_pplt{}.
 new() ->
     new(undefined, undefined).
 
-%% @doc Creates an empty `#prisma_pplt{}` with package metadata.
+%% @doc Creates an empty `#prisma_pplt{}' with package metadata.
 -spec new(binary() | undefined, binary() | undefined) -> #prisma_pplt{}.
 new(Pkg, PkgVsn) ->
     OtpRel = list_to_binary(erlang:system_info(otp_release)),
@@ -46,19 +46,19 @@ new(Pkg, PkgVsn) ->
         modules = #{}
     }.
 
-%% @doc Builds a `#prisma_pplt{}` from all `.beam` files in `Dir`.
+%% @doc Builds a `#prisma_pplt{}' from all `.beam' files in `Dir'.
 -spec from_dir(file:filename_all()) -> {ok, #prisma_pplt{}} | {error, term()}.
 from_dir(Dir) ->
     Pattern = filename:join(unicode:characters_to_list(Dir), "*.beam"),
     Beams = filelib:wildcard(Pattern),
     from_beams(Beams).
 
-%% @doc Builds a `#prisma_pplt{}` from a list of BEAM paths or binaries.
+%% @doc Builds a `#prisma_pplt{}' from a list of BEAM paths or binaries.
 -spec from_beams([file:filename_all() | binary()]) -> {ok, #prisma_pplt{}} | {error, term()}.
 from_beams(Beams) ->
     from_beams(Beams, #{}).
 
-%% @doc Builds a `#prisma_pplt{}` from BEAM inputs and metadata options.
+%% @doc Builds a `#prisma_pplt{}' from BEAM inputs and metadata options.
 -spec from_beams([file:filename_all() | binary()], map()) ->
     {ok, #prisma_pplt{}} | {error, term()}.
 from_beams(Beams, Opts0) ->
@@ -239,26 +239,26 @@ update_generator_opts(Mod, Funcs, Specs, CurOpts) ->
             CurOpts
     end.
 
-%% @doc Merges a list of `#prisma_pplt{}` records into one.
+%% @doc Merges a list of `#prisma_pplt{}' records into one.
 -spec merge([#prisma_pplt{}]) -> #prisma_pplt{}.
 merge([]) ->
     new();
 merge([First | Rest]) ->
     lists:foldl(fun(Pplt, Acc) -> merge(Acc, Pplt) end, First, Rest).
 
-%% @doc Merges two `#prisma_pplt{}` records.
+%% @doc Merges two `#prisma_pplt{}' records.
 -spec merge(#prisma_pplt{}, #prisma_pplt{}) -> #prisma_pplt{}.
 merge(#prisma_pplt{modules = M1} = Pplt1, #prisma_pplt{modules = M2}) ->
     Pplt1#prisma_pplt{modules = maps:merge(M1, M2)}.
 
-%% @doc Serializes a `#prisma_pplt{}` into a compressed binary with header magic.
+%% @doc Serializes a `#prisma_pplt{}' into a compressed binary with header magic.
 -spec encode(#prisma_pplt{}) -> binary().
 encode(#prisma_pplt{modules = Modules} = Pplt) ->
     Lean = Pplt#prisma_pplt{modules = maps:map(fun(_Mod, Summary) -> without_code(Summary) end, Modules)},
     Payload = term_to_binary(Lean, [compressed, {minor_version, 2}]),
     <<?PRISMA_PPLT_MAGIC, Payload/binary>>.
 
-%% What is saved are the contracts. The abstract code of every function (`clauses`) is only needed while the module itself is
+%% What is saved are the contracts. The abstract code of every function (`clauses') is only needed while the module itself is
 %% inferred and by the oxbow detector, which runs on the modules being analyzed and never on a dependency loaded from a .pplt:
 %% in the file it was most of the size and of the time spent writing and reading it.
 without_code(#module_summary{functions = Funcs} = Summary) ->
@@ -266,7 +266,7 @@ without_code(#module_summary{functions = Funcs} = Summary) ->
                                                    (_MFA, Other) -> Other
                                                 end, Funcs)}.
 
-%% @doc Decodes a `.pplt` binary into a `#prisma_pplt{}` record.
+%% @doc Decodes a `.pplt' binary into a `#prisma_pplt{}' record.
 -spec decode(binary()) -> {ok, #prisma_pplt{}} | {error, term()}.
 decode(<<?PRISMA_PPLT_MAGIC, Payload/binary>>) ->
     try binary_to_term(Payload, [safe]) of
@@ -361,13 +361,13 @@ upgrade_func_contract({func_contract, MFA, Exp, Specs, Inferred, Calls, Sites, W
 upgrade_func_contract(Other) ->
     Other.
 
-%% @doc Writes a `#prisma_pplt{}` to `FilePath`.
+%% @doc Writes a `#prisma_pplt{}' to `FilePath'.
 -spec save(#prisma_pplt{}, file:filename_all()) -> ok | {error, term()}.
 save(#prisma_pplt{} = Pplt, FilePath) ->
     ok = filelib:ensure_dir(FilePath),
     file:write_file(FilePath, encode(Pplt)).
 
-%% @doc Reads a `#prisma_pplt{}` from `FilePath`.
+%% @doc Reads a `#prisma_pplt{}' from `FilePath'.
 -spec load(file:filename_all()) -> {ok, #prisma_pplt{}} | {error, term()}.
 load(FilePath) ->
     case file:read_file(FilePath) of
@@ -375,7 +375,7 @@ load(FilePath) ->
         {error, Reason} -> {error, Reason}
     end.
 
-%% @doc The declared `-spec`s of every function in the PPLT, `#{{M, F, A} => [stype()]}`.
+%% @doc The declared `-spec's of every function in the PPLT, `#{{M, F, A} => [stype()]}'.
 -spec declared_specs(#prisma_pplt{}) -> #{mfa_key() => [prisma_type:stype()]}.
 declared_specs(#prisma_pplt{modules = Mods}) ->
     maps:fold(
@@ -386,7 +386,7 @@ declared_specs(#prisma_pplt{modules = Mods}) ->
                     end, Acc, Funcs)
         end, #{}, Mods).
 
-%% @doc The declared `-type` and `-opaque` definitions of every module in the PPLT.
+%% @doc The declared `-type' and `-opaque' definitions of every module in the PPLT.
 -spec declared_types(#prisma_pplt{}) -> #{type_key() => #type_decl{}}.
 declared_types(#prisma_pplt{modules = Mods}) ->
     maps:fold(
@@ -394,12 +394,12 @@ declared_types(#prisma_pplt{modules = Mods}) ->
                 maps:merge(Acc, Types)
         end, #{}, Mods).
 
-%% @doc Looks up what is known about module `Mod` in the PPLT.
+%% @doc Looks up what is known about module `Mod' in the PPLT.
 -spec lookup_module(module(), #prisma_pplt{}) -> {ok, #module_summary{}} | error.
 lookup_module(Mod, #prisma_pplt{modules = Mods}) ->
     maps:find(Mod, Mods).
 
-%% @doc Looks up a function contract `{M, F, A}` in the PPLT.
+%% @doc Looks up a function contract `{M, F, A}' in the PPLT.
 -spec lookup_mfa(mfa_key(), #prisma_pplt{}) -> {ok, #func_contract{}} | error.
 lookup_mfa({M, _F, _A} = MFA, #prisma_pplt{modules = Mods}) ->
     case maps:find(M, Mods) of
@@ -412,7 +412,7 @@ lookup_mfa({M, _F, _A} = MFA, #prisma_pplt{modules = Mods}) ->
             error
     end.
 
-%% @doc Looks up a type declaration `{M, Name, Arity}` in the PPLT.
+%% @doc Looks up a type declaration `{M, Name, Arity}' in the PPLT.
 -spec lookup_type(type_key(), #prisma_pplt{}) -> {ok, #type_decl{}} | error.
 lookup_type({M, _Name, _Arity} = Key, #prisma_pplt{modules = Mods}) ->
     case maps:find(M, Mods) of
@@ -422,13 +422,13 @@ lookup_type({M, _Name, _Arity} = Key, #prisma_pplt{modules = Mods}) ->
             error
     end.
 
-%% @doc Expands local, remote, recursive, and opaque types in `Type` relative to `CallerMod`.
+%% @doc Expands local, remote, recursive, and opaque types in `Type' relative to `CallerMod'.
 -spec resolve_type(module(), prisma_type:stype(), #prisma_pplt{}) ->
     {ok, prisma_type:stype()} | {error, term()}.
 resolve_type(CallerMod, Type, Pplt) ->
     resolve_type(CallerMod, CallerMod, Type, Pplt).
 
-%% @doc Expands `Type` defined in `DefiningMod` as seen from `CallerMod`.
+%% @doc Expands `Type' defined in `DefiningMod' as seen from `CallerMod'.
 -spec resolve_type(module(), module(), prisma_type:stype(), #prisma_pplt{}) ->
     {ok, prisma_type:stype()} | {error, term()}.
 resolve_type(CallerMod, DefiningMod, Type, Pplt) ->

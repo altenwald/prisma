@@ -19,7 +19,7 @@ init() ->
     ok.
 
 %% @doc Reads an LSP frame from the current binary buffer or standard_io.
-%% Returns `{ok, DecodedJson, RemainingBuffer}` or `eof` or `{error, Reason}`.
+%% Returns `{ok, DecodedJson, RemainingBuffer}' or `eof' or `{error, Reason}'.
 -spec read_msg(binary()) -> {ok, map(), binary()} | eof | {error, term()}.
 read_msg(Buffer) ->
     case parse_frame(Buffer) of
@@ -48,7 +48,7 @@ send_msg(Msg) when is_map(Msg) ->
     io:put_chars(standard_io, [Header, Payload]),
     ok.
 
-%% @doc Sends a successful JSON-RPC response with `Id` and `Result`.
+%% @doc Sends a successful JSON-RPC response with `Id' and `Result'.
 -spec send_response(term(), term()) -> ok.
 send_response(Id, Result) ->
     send_msg(#{<<"id">> => Id, <<"result">> => Result}).
@@ -64,7 +64,7 @@ send_response(Id, Code, Message) ->
         }
     }).
 
-%% @doc Sends a JSON-RPC notification (no `id`).
+%% @doc Sends a JSON-RPC notification (no `id').
 -spec send_notification(binary(), map()) -> ok.
 send_notification(Method, Params) when is_binary(Method), is_map(Params) ->
     send_msg(#{
