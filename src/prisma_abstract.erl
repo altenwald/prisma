@@ -13,7 +13,8 @@
     specs_and_types_of_beam/1,
     detect_language/2,
     parse_abstract_forms/3,
-    parse_abstract_forms/4
+    parse_abstract_forms/4,
+    beam_fingerprint/1
 ]).
 
 %% @doc Extracts a `#module_summary{}` from a BEAM file path or binary.
@@ -29,10 +30,28 @@ extract_beam(BeamInput, Opts) ->
     BeamPathOrBin = normalize_input(BeamInput),
     case beam_lib:md5(BeamPathOrBin) of
         {ok, {Module, Md5}} ->
-            extract_chunks(BeamPathOrBin, Module, Md5, Opts);
+            Fingerprint = case beam_fingerprint(BeamPathOrBin) of
+                {ok, Fp} -> Fp;
+                error -> Md5
+            end,
+            extract_chunks(BeamPathOrBin, Module, Fingerprint, Opts);
         {error, beam_lib, Reason} ->
             {error, Reason}
     end.
+
+%% @doc Computes a content hash of the full BEAM binary (including debug_info/specs).
+-spec beam_fingerprint(file:filename_all() | binary()) -> {ok, binary()} | error.
+beam_fingerprint(<<"FOR1", _/binary>> = Bin) ->
+    {ok, erlang:md5(Bin)};
+beam_fingerprint(Path) when is_list(Path) ->
+    case file:read_file(Path) of
+        {ok, Bin} -> {ok, erlang:md5(Bin)};
+        _ -> error
+    end;
+beam_fingerprint(Path) when is_binary(Path) ->
+    beam_fingerprint(unicode:characters_to_list(Path));
+beam_fingerprint(_) ->
+    error.
 
 normalize_input(Bin) when is_binary(Bin) ->
     case Bin of

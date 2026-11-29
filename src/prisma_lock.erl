@@ -391,7 +391,8 @@ build_system_pplt(Apps, Path, Package, Vsn) ->
 resolve_project_pplts(ProjectRoot, Opts) ->
     CacheDir = maps:get(cache_dir, Opts, project_cache_dir(ProjectRoot)),
     SysOpts = Opts#{cache_dir => CacheDir},
-    Deps = discover_deps(ProjectRoot),
+    LockedDeps = discover_deps(ProjectRoot),
+    Deps = LockedDeps ++ discover_local_path_deps(ProjectRoot, LockedDeps, Opts),
     OtpApps = maps:get(otp_apps, Opts, []),
     OtpRes = case OtpApps of
         [] -> {ok, []};
@@ -413,6 +414,7 @@ resolve_project_pplts(ProjectRoot, Opts) ->
                 true ->
                     case ensure_elixir_pplt(SysOpts) of
                         {ok, EP} -> {ok, [EP]};
+                        {error, no_elixir} -> {ok, []};
                         {error, _} = ElxBuildErr -> ElxBuildErr
                     end;
                 false ->
@@ -502,8 +504,8 @@ cached_dep_matches_beams(#prisma_pplt{modules = Mods}, ProjectRoot, App, Opts) -
             lists:all(
                 fun(B) ->
                     Mod = list_to_atom(filename:basename(B, ".beam")),
-                    case {maps:find(Mod, Mods), beam_lib:md5(B)} of
-                        {{ok, #module_summary{beam_md5 = Md5}}, {ok, {_, Md5}}} -> true;
+                    case {maps:find(Mod, Mods), prisma_abstract:beam_fingerprint(B)} of
+                        {{ok, #module_summary{beam_md5 = Fp}}, {ok, Fp}} -> true;
                         _ -> false
                     end
                 end,
@@ -572,6 +574,31 @@ discover_project_ebins(ProjectRoot, Opts) ->
         end,
         CandidateEbins
     ).
+
+discover_local_path_deps(ProjectRoot, LockedDeps, Opts) ->
+    Root = unicode:characters_to_list(ProjectRoot),
+    case detect_project_app_name(Root) of
+        {ok, ProjectApp} ->
+            LockedApps = maps:from_list([
+                {unicode:characters_to_list(maps:get(app, D, maps:get(name, D))), true}
+                || D <- LockedDeps
+            ]),
+            BuildApps = lists:usort([
+                filename:basename(filename:dirname(EbinPath))
+                || EbinPath <- candidate_build_ebins(Root, Opts)
+            ]),
+            [
+                begin
+                    AppBin = unicode:characters_to_binary(AppName),
+                    #{name => AppBin, app => AppBin, version => <<"local">>, source => path}
+                end
+                || AppName <- BuildApps,
+                   AppName =/= ProjectApp,
+                   not maps:is_key(AppName, LockedApps)
+            ];
+        undefined ->
+            []
+    end.
 
 detect_project_app_name(Root) ->
     MixExs = filename:join(Root, "mix.exs"),

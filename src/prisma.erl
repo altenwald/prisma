@@ -28,7 +28,7 @@ init(State) ->
 %% @doc Returns the current Prisma version.
 -spec version() -> binary().
 version() ->
-    <<"0.2.11">>.
+    <<"0.2.12">>.
 
 %% @doc Builds a portable `.pplt` file from BEAM directories or files.
 -spec build([file:filename_all()], file:filename_all()) ->
@@ -163,15 +163,19 @@ analyze_beams(Beams, Opts) ->
     PpltFiles = maps:get(pplts, Opts, []),
     case load_pplts(PpltFiles) of
         {ok, ExplicitPplt} ->
-            LockPplt = resolve_lock_pplt(Opts),
-            DepsPplt = prisma_pplt:merge(ExplicitPplt, LockPplt),
-            case prisma_pplt:from_beams(Beams, Opts#{
-                external_specs => prisma_pplt:declared_specs(DepsPplt),
-                external_types => prisma_pplt:declared_types(DepsPplt)
-            }) of
-                {ok, TargetPplt} ->
-                    Warnings = prisma_checker:check_pplt(TargetPplt, DepsPplt, Opts),
-                    {ok, Warnings};
+            case resolve_lock_pplt(Opts) of
+                {ok, LockPplt} ->
+                    DepsPplt = prisma_pplt:merge(ExplicitPplt, LockPplt),
+                    case prisma_pplt:from_beams(Beams, Opts#{
+                        external_specs => prisma_pplt:declared_specs(DepsPplt),
+                        external_types => prisma_pplt:declared_types(DepsPplt)
+                    }) of
+                        {ok, TargetPplt} ->
+                            Warnings = prisma_checker:check_pplt(TargetPplt, DepsPplt, Opts),
+                            {ok, Warnings};
+                        {error, Reason} ->
+                            {error, Reason}
+                    end;
                 {error, Reason} ->
                     {error, Reason}
             end;
@@ -182,12 +186,12 @@ analyze_beams(Beams, Opts) ->
 resolve_lock_pplt(Opts) ->
     case maps:find(project_root, Opts) of
         {ok, Root} ->
-            case prisma_lock:resolve_project_pplts(Root, Opts) of
-                {ok, Pplt} -> Pplt;
-                _ -> prisma_pplt:new()
-            end;
+            prisma_lock:resolve_project_pplts(Root, Opts);
         error ->
-            prisma_pplt:new()
+            case maps:get(otp_apps, Opts, []) of
+                [] -> {ok, prisma_pplt:new()};
+                OtpApps -> prisma_lock:ensure_otp_pplt(OtpApps, Opts)
+            end
     end.
 
 %% @doc Escript CLI entrypoint.

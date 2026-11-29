@@ -161,13 +161,16 @@ check_contract(Contract, Behaviours, Pplt, Mode) ->
                             callback_specs_for(Contract#func_contract.mfa, Behaviours, Pplt)
                         );
                     DeclaredSpecs ->
-                        verify_gradual_spec(
+                        case verify_gradual_spec(
                             Contract#func_contract.mfa,
                             DeclaredSpecs,
                             Contract#func_contract.inferred_type,
                             Contract#func_contract.line,
                             Pplt
-                        )
+                        ) of
+                            [] -> verify_overloaded_clauses(Contract, DeclaredSpecs, Pplt);
+                            SpecWs -> SpecWs
+                        end
                 end,
                 CallWarnings = verify_gradual_calls(Contract, Pplt),
                 SpecBodyWarnings ++ CallWarnings
@@ -237,15 +240,33 @@ collect_discrepancies(#func_contract{mfa = {CallerMod, _, _} = CallerMFA, local_
 site_parts({Line, MFA, Args}) -> {Line, MFA, Args, none};
 site_parts({Line, MFA, Args, Tag}) -> {Line, MFA, Args, Tag}.
 
-check_remote_discrepancy_call({CallerMod, _, _} = CallerMFA, Line, {CalleeMod, _, _} = CalleeMFA, ActualArgs, Pplt, Tag) ->
+check_remote_discrepancy_call({CallerMod, _, _} = CallerMFA, Line, {CalleeMod, F, A} = CalleeMFA, ActualArgs, Pplt, Tag) ->
     case prisma_pplt:lookup_mfa(CalleeMFA, Pplt) of
         {ok, #func_contract{declared_specs = Specs, inferred_type = Inferred}} ->
-            case resolve_expected_arg_vectors(CallerMod, CalleeMod, Specs, Inferred, Pplt) of
-                {ok, Vectors} ->
-                    check_vectors(Vectors, ActualArgs,
-                                  fun(Zipped) -> prisma_infer:check_call_site(CallerMFA, Line, CalleeMFA, Zipped) end);
-                _ ->
-                    []
+            IsPrivateElixir = CallerMod =/= CalleeMod andalso
+                not provided_by_the_compiler(CalleeMod, F, A) andalso
+                case atom_to_binary(CalleeMod, utf8) of
+                    <<"Elixir.", _/binary>> ->
+                        case prisma_pplt:lookup_module(CalleeMod, Pplt) of
+                            {ok, #module_summary{exports = [_ | _] = Exports}} ->
+                                not lists:member({F, A}, Exports);
+                            _ ->
+                                false
+                        end;
+                    _ ->
+                        false
+                end,
+            case IsPrivateElixir of
+                true ->
+                    handled(Tag, unknown_function_warnings(CallerMFA, Line, CalleeMFA, Pplt));
+                false ->
+                    case resolve_expected_arg_vectors(CallerMod, CalleeMod, Specs, Inferred, Pplt) of
+                        {ok, Vectors} ->
+                            check_vectors(Vectors, ActualArgs,
+                                          fun(Zipped) -> prisma_infer:check_call_site(CallerMFA, Line, CalleeMFA, Zipped) end);
+                        _ ->
+                            []
+                    end
             end;
         error ->
             handled(Tag, unknown_function_warnings(CallerMFA, Line, CalleeMFA, Pplt))
@@ -263,27 +284,37 @@ handled(_, Warnings) -> Warnings.
 %% not have been analyzed), a module that is not Erlang (Elixir's generated functions) is left alone, `erlang` is the BIFs, and
 %% the compiler adds `module_info/0,1` and `behaviour_info/1` without them being in the code. A function that exists without being
 %% exported is not reported either: a module can export everything with a compile attribute.
-unknown_function_warnings(CallerMFA, Line, {Mod, F, A} = CalleeMFA, Pplt) ->
+unknown_function_warnings({CallerMod, _, _} = CallerMFA, Line, {Mod, F, A} = CalleeMFA, Pplt) ->
     case provided_by_the_compiler(Mod, F, A) of
         true ->
             [];
         false ->
             case prisma_pplt:lookup_module(Mod, Pplt) of
-                {ok, #module_summary{language = Language, functions = Funcs}} when Language =/= elixir ->
-                    Arities = lists:sort([FA || {M, Fn, FA} <- maps:keys(Funcs), M =:= Mod, Fn =:= F]),
-                    Msg = iolist_to_binary(io_lib:format(
-                        "Call to ~s:~s/~B: ~s has no such function~s",
-                        [Mod, F, A, Mod, case Arities of
-                                             [] -> "";
-                                             _ -> io_lib:format(" (it has ~s/~s)", [F, lists:join(", ", [integer_to_list(X) || X <- Arities])])
-                                         end])),
-                    [#prisma_warning{kind = unknown_function, mfa = CallerMFA, line = Line, message = Msg, callee = CalleeMFA}];
+                {ok, #module_summary{language = Language, exports = Exports, functions = Funcs}} ->
+                    Exists = case CallerMod =/= Mod andalso Language =:= elixir andalso Exports =/= [] of
+                        true -> lists:member({F, A}, Exports);
+                        false -> lists:member({F, A}, Exports) orelse maps:is_key({Mod, F, A}, Funcs)
+                    end,
+                    case Exists of
+                        true ->
+                            [];
+                        false ->
+                            Arities = lists:sort([FA || {M, Fn, FA} <- maps:keys(Funcs), M =:= Mod, Fn =:= F]),
+                            Msg = iolist_to_binary(io_lib:format(
+                                "Call to ~s:~s/~B: ~s has no such function~s",
+                                [Mod, F, A, Mod, case Arities of
+                                                     [] -> "";
+                                                     _ -> io_lib:format(" (it has ~s/~s)", [F, lists:join(", ", [integer_to_list(X) || X <- Arities])])
+                                                 end])),
+                            [#prisma_warning{kind = unknown_function, mfa = CallerMFA, line = Line, message = Msg, callee = CalleeMFA}]
+                    end;
                 _ ->
                     []
             end
     end.
 
 provided_by_the_compiler(erlang, _, _) -> true;
+provided_by_the_compiler(_, '__info__', 1) -> true;
 provided_by_the_compiler(_, module_info, 0) -> true;
 provided_by_the_compiler(_, module_info, 1) -> true;
 provided_by_the_compiler(_, behaviour_info, 1) -> true;
@@ -466,6 +497,85 @@ verify_gradual_spec(MFA, SpecMod, [_ | _] = SpecClauses, {fun_type, _InferredArg
             end
     end;
 verify_gradual_spec(_MFA, _SpecMod, _Specs, _Inferred, _Line, _Pplt) ->
+    [].
+
+verify_overloaded_clauses(#func_contract{mfa = {Mod, _, _} = MFA, clauses = [_ | _] = Clauses}, SpecClauses, Pplt)
+  when length(SpecClauses) >= 2 ->
+    ExpandedClauses = lists:filtermap(
+        fun(SpecClause) ->
+            case prisma_type:unfold_bounded_fun(SpecClause) of
+                {fun_type, SpecArgs, SpecRet} ->
+                    case prisma_type:expand(Mod, Mod, SpecRet, fun(K) -> prisma_pplt:lookup_type(K, Pplt) end) of
+                        {ok, ExpRet} ->
+                            ExpArgs = [case prisma_type:expand(Mod, Mod, A, fun(K) -> prisma_pplt:lookup_type(K, Pplt) end) of
+                                           {ok, EA} -> EA;
+                                           _ -> A
+                                       end || A <- SpecArgs],
+                            {true, {ExpArgs, ExpRet}};
+                        _ ->
+                            false
+                    end;
+                _ ->
+                    false
+            end
+        end,
+        SpecClauses
+    ),
+    UniqueRets = lists:usort([R || {_, R} <- ExpandedClauses]),
+    case length(UniqueRets) >= 2 of
+        true ->
+            AllContracts = case prisma_pplt:lookup_module(Mod, Pplt) of
+                {ok, #module_summary{functions = Funcs}} -> Funcs;
+                _ -> #{}
+            end,
+            EffectiveClauses = case Clauses of
+                [{clause, _, [{var, _, V}], [], [{'case', _, {var, _, V}, CaseClauses}]}]
+                  when is_list(CaseClauses), CaseClauses =/= [] ->
+                    CaseClauses;
+                _ ->
+                    Clauses
+            end,
+            ClauseResults = prisma_infer:infer_clause_contracts(Mod, MFA, EffectiveClauses, AllContracts),
+            lists:flatmap(
+                fun({CLine, CArgs, CRet}) ->
+                    MatchingRets = [
+                        SRet || {SArgs, SRet} <- ExpandedClauses,
+                        length(SArgs) =:= length(CArgs),
+                        lists:all(fun({CA, SA}) -> prisma_type:meet(CA, SA) =/= none end, lists:zip(CArgs, SArgs))
+                    ],
+                    case MatchingRets of
+                        [] ->
+                            [];
+                        _ ->
+                            ExpectedUnion = prisma_type:normalize_union(MatchingRets),
+                            case accepts(CRet, ExpectedUnion) of
+                                true ->
+                                    [];
+                                false ->
+                                    Kind = classify_gradual_failure(CRet, ExpectedUnion),
+                                    Msg = iolist_to_binary(
+                                        io_lib:format(
+                                            "Gradual spec mismatch: overloaded branch return type ~p is incompatible with inferred ~p",
+                                            [ExpectedUnion, CRet]
+                                        )
+                                    ),
+                                    [#prisma_warning{
+                                        kind = Kind,
+                                        mfa = MFA,
+                                        line = CLine,
+                                        message = Msg,
+                                        declared = ExpectedUnion,
+                                        actual = CRet
+                                    }]
+                            end
+                    end
+                end,
+                ClauseResults
+            );
+        _ ->
+            []
+    end;
+verify_overloaded_clauses(_Contract, _SpecClauses, _Pplt) ->
     [].
 
 extract_spec_return(Mod, SpecClause, Pplt) ->

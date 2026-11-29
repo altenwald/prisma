@@ -9,6 +9,7 @@
 
 -export([
     infer_module_functions/3,
+    infer_clause_contracts/4,
     check_call_site/4,
     declared_return/2,
     declared_return/3,
@@ -161,6 +162,30 @@ infer_function(Mod, {_M, _F, Arity} = MFA, Clauses, Contract, AllContracts) ->
         local_warnings = lists:usort(Warnings)
     }.
 
+%% @doc Infers per-clause `{Line, ArgTypes, RetType}` for overloaded spec verification.
+-spec infer_clause_contracts(atom(), mfa(), [erl_parse:abstract_clause()], map()) ->
+    [{non_neg_integer(), [prisma_type:stype()], prisma_type:stype()}].
+infer_clause_contracts(Mod, {_M, _F, Arity} = MFA, Clauses, AllContracts) ->
+    SpecArgLists = seed_spec_arg_lists(MFA, Arity, AllContracts),
+    InitialRemaining = case SpecArgLists of
+        [] -> lists:duplicate(Arity, any);
+        _ -> join_arg_vectors(Arity, SpecArgLists)
+    end,
+    {Results, _} = lists:foldl(
+        fun({clause, CAnno, _, _, _} = Clause, {Acc, RemArgs}) ->
+            {Result, NextRem} = infer_clause(Mod, MFA, Clause, SpecArgLists, RemArgs, AllContracts),
+            case Result of
+                {unreachable, _} ->
+                    {Acc, NextRem};
+                {ok, ClauseArgTypes, ClauseRet, _Warns, _Sites} ->
+                    {[{erl_anno:line(CAnno), ClauseArgTypes, ClauseRet} | Acc], NextRem}
+            end
+        end,
+        {[], InitialRemaining},
+        Clauses
+    ),
+    lists:reverse(Results).
+
 join_arg_vectors(Arity, []) ->
     lists:duplicate(Arity, none);
 join_arg_vectors(Arity, Vectors) ->
@@ -172,20 +197,29 @@ join_arg_vectors(Arity, Vectors) ->
         lists:seq(1, Arity)
     ).
 
-infer_clause(Mod, MFA, {clause, Anno, PatArgs, Guards, Body}, SpecArgLists, RemArgs, AllContracts) ->
+infer_clause(Mod, MFA, Clause, SpecArgLists, RemArgs, AllContracts) ->
+    infer_clause(Mod, MFA, Clause, SpecArgLists, RemArgs, #{}, AllContracts).
+
+infer_clause(Mod, MFA, {clause, Anno, PatArgs, Guards, Body}, SpecArgLists, RemArgs, BaseEnv, AllContracts) ->
     SeedArgs = clause_seed_args(PatArgs, Guards, SpecArgLists, RemArgs, AllContracts),
     NextRem = case Guards of
         [] -> subtract_clause_args(RemArgs, PatArgs);
-        _ -> subtract_guarded_pattern(RemArgs, PatArgs, Guards, #{})
+        _ -> subtract_guarded_pattern(RemArgs, PatArgs, Guards, BaseEnv)
     end,
     IsGen = is_generated_function(MFA) orelse is_generated_anno(Anno) orelse is_generated_guard(Guards),
-    case bind_patterns(PatArgs, SeedArgs, #{}) of
+    OpaqueWarns = case SpecArgLists of
+        [_ | _] when length(PatArgs) =:= length(SeedArgs) ->
+            lists:append([opaque_deconstruction_warnings(Mod, MFA, Anno, P, S) || {P, S} <- lists:zip(PatArgs, SeedArgs)]);
+        _ ->
+            []
+    end,
+    case bind_patterns(PatArgs, SeedArgs, BaseEnv) of
         unreachable ->
             ClauseWarns = case IsGen of
                 true -> [];
                 false -> [make_warning(dead_code, MFA, Anno, <<"Function clause pattern cannot match">>)]
             end,
-            {{unreachable, ClauseWarns}, RemArgs};
+            {{unreachable, OpaqueWarns ++ ClauseWarns}, RemArgs};
         {ok, PatTypes, Env0} ->
             TestWarns = case IsGen of
                 true -> [];
@@ -197,11 +231,11 @@ infer_clause(Mod, MFA, {clause, Anno, PatArgs, Guards, Body}, SpecArgLists, RemA
                         true -> [];
                         false -> [make_warning(dead_code, MFA, Anno, <<"Function clause guard cannot succeed">>)]
                     end,
-                    {{unreachable, TestWarns ++ GuardWarns}, RemArgs};
+                    {{unreachable, OpaqueWarns ++ TestWarns ++ GuardWarns}, RemArgs};
                 {ok, Env1} ->
                     {RetType, EnvFinal, Warns, Sites} = infer_body(Mod, MFA, Body, Env1, AllContracts, [], []),
                     RefinedArgs = [refine_pat_type(P, T, EnvFinal) || {P, T} <- lists:zip(PatArgs, PatTypes)],
-                    {{ok, RefinedArgs, RetType, TestWarns ++ Warns, Sites}, NextRem}
+                    {{ok, RefinedArgs, RetType, OpaqueWarns ++ TestWarns ++ Warns, Sites}, NextRem}
             end
     end.
 
@@ -382,7 +416,7 @@ bind_map_pat_fields([], Expected, Env, Acc) ->
     Type = case unresolved(Expected) of
         true ->
             case [F || {exact, {atom_lit, '__struct__'}, {atom_lit, _}} = F <- Acc] of
-                [StructTag | _] -> {map, [StructTag]};
+                [_ | _] -> {map, lists:usort([F || {exact, {atom_lit, _}, V} = F <- Acc, V =/= any])};
                 [] -> any_map
             end;
         false ->
@@ -754,7 +788,8 @@ infer_expr(_Mod, _MFA, {atom, _, A}, Env, _Contracts, Warns, Sites) ->
 infer_expr(_Mod, _MFA, {nil, _}, Env, _Contracts, Warns, Sites) ->
     {nil, Env, Warns, Sites};
 infer_expr(Mod, MFA, {bin, _, Elements}, Env, Contracts, Warns0, Sites0) ->
-    {Warns, Sites} = infer_effects(Mod, MFA, bin_element_exprs(Elements), Env, Contracts, Warns0, Sites0),
+    {Warns1, Sites} = infer_effects(Mod, MFA, bin_element_exprs(Elements), Env, Contracts, Warns0, Sites0),
+    Warns = check_bin_sizes(Mod, MFA, Elements, Env, Contracts, Warns1),
     {{binary, 0, 8}, Env, Warns, Sites};
 infer_expr(_Mod, _MFA, {string, _, S}, Env, _Contracts, Warns, Sites) ->
     Type = case S of
@@ -796,8 +831,13 @@ infer_expr(Mod, MFA, {map, Anno, Base, Fields}, Env0, Contracts, Warns0, Sites0)
             {none, Env1, [W | Warns1], Sites1};
         _ ->
             {MapFields, Env2, Warns2, Sites2} = infer_map_fields(Mod, MFA, Fields, Env1, Contracts, Warns1, Sites1, []),
-            UpdatedType = update_map_type(BaseType, MapFields),
-            {UpdatedType, Env2, Warns2, Sites2}
+            case exact_map_update_warnings(MFA, Anno, BaseType, MapFields) of
+                [] ->
+                    UpdatedType = update_map_type(BaseType, MapFields),
+                    {UpdatedType, Env2, Warns2, Sites2};
+                MissWarns ->
+                    {none, Env2, MissWarns ++ Warns2, Sites2}
+            end
     end;
 infer_expr(Mod, MFA, {match, Anno, Pat, Rhs}, Env0, Contracts, Warns0, Sites0) ->
     {RhsType, Env1, Warns1, Sites1} = infer_expr(Mod, MFA, Rhs, Env0, Contracts, Warns0, Sites0),
@@ -883,11 +923,21 @@ infer_expr(Mod, MFA, {call, Anno, Target, Args}, Env0, Contracts, Warns00, Sites
 %% reach the code that follows, and the result stays `any` (a fun typed `any_fun` is not consistent with a declared
 %% `fun((A) -> B)`, which Prisma's own code showed on the first run).
 infer_expr(Mod, MFA, {'fun', _, {clauses, Clauses}}, Env, Contracts, Warns0, Sites0) ->
-    {Warns, Sites} = infer_nested_clauses(Mod, MFA, Clauses, Env, Contracts, Warns0, Sites0),
-    {any, Env, Warns, Sites};
-infer_expr(Mod, MFA, {named_fun, _, _Name, Clauses}, Env, Contracts, Warns0, Sites0) ->
-    {Warns, Sites} = infer_nested_clauses(Mod, MFA, Clauses, Env, Contracts, Warns0, Sites0),
-    {any, Env, Warns, Sites};
+    {FunType, Warns, Sites} = infer_fun_expr(Mod, MFA, Clauses, Env, Contracts, Warns0, Sites0),
+    {FunType, Env, Warns, Sites};
+infer_expr(Mod, MFA, {named_fun, _, Name, Clauses}, Env, Contracts, Warns0, Sites0) ->
+    {FunType, Warns, Sites} = infer_named_fun_expr(Mod, MFA, Name, Clauses, Env, Contracts, Warns0, Sites0),
+    {FunType, Env, Warns, Sites};
+infer_expr(Mod, _MFA, {'fun', _Anno, {function, F, A}}, Env, Contracts, Warns, Sites)
+  when is_atom(F), is_integer(A) ->
+    FunType = capture_fun_type({Mod, F, A}, A, Contracts),
+    {FunType, Env, Warns, Sites};
+infer_expr(_Mod, _MFA, {'fun', Anno, {function, {atom, _, M}, {atom, _, F}, {integer, _, A}}}, Env, Contracts, Warns, Sites)
+  when is_atom(M), is_atom(F), is_integer(A) ->
+    Line = erl_anno:line(Anno),
+    Site = site(Env, Line, {M, F, A}, lists:duplicate(A, any)),
+    FunType = capture_fun_type({M, F, A}, A, Contracts),
+    {FunType, Env, Warns, [Site | Sites]};
 infer_expr(_Mod, _MFA, {'fun', _, _}, Env, _Contracts, Warns, Sites) ->
     {any, Env, Warns, Sites};
 infer_expr(Mod, MFA, {'try', _, Body, OfClauses, CatchClauses, After}, Env, Contracts, Warns0, Sites0) ->
@@ -917,17 +967,26 @@ infer_expr(Mod, MFA, {'receive', _, Clauses}, Env, Contracts, Warns0, Sites0) ->
         _ -> prisma_type:normalize_union(ClauseTypes)
     end,
     {RetType, Env, Warns, Sites};
-infer_expr(Mod, MFA, {'receive', _, Clauses, Timeout, AfterBody}, Env, Contracts, Warns0, Sites0) ->
-    {Warns1, Sites1} = infer_effects(Mod, MFA, [Timeout], Env, Contracts, Warns0, Sites0),
-    {ClauseTypes, Warns2, Sites2} = infer_nested_clauses_typed(Mod, MFA, Clauses, Env, Contracts, Warns1, Sites1),
+infer_expr(Mod, MFA, {'receive', Anno, Clauses, Timeout, AfterBody}, Env, Contracts, Warns0, Sites0) ->
+    {TimeoutType, _, Warns1, Sites1} = infer_expr(Mod, MFA, Timeout, Env, Contracts, Warns0, Sites0),
+    TimeoutWarns = case TimeoutType =/= none andalso
+                        prisma_type:meet(TimeoutType, {union, [non_neg_integer, {atom_lit, infinity}]}) =:= none of
+        true ->
+            Msg = iolist_to_binary(io_lib:format("Receive timeout requires non_neg_integer() | infinity, got ~p", [TimeoutType])),
+            [make_warning(discrepancy, MFA, Anno, Msg) | Warns1];
+        false ->
+            Warns1
+    end,
+    {ClauseTypes, Warns2, Sites2} = infer_nested_clauses_typed(Mod, MFA, Clauses, Env, Contracts, TimeoutWarns, Sites1),
     {AfterType, _, Warns3, Sites3} = infer_body(Mod, MFA, AfterBody, Env, Contracts, Warns2, Sites2),
     RetType = prisma_type:normalize_union([AfterType | ClauseTypes]),
     {RetType, Env, Warns3, Sites3};
 infer_expr(Mod, MFA, {lc, _, Template, Qualifiers}, Env, Contracts, Warns0, Sites0) ->
-    {Warns, Sites} = infer_comprehension(Mod, MFA, Template, Qualifiers, Env, Contracts, Warns0, Sites0),
-    {{list, any}, Env, Warns, Sites};
+    {ElemType, IsNonEmpty, Warns, Sites} = infer_comprehension(Mod, MFA, Template, Qualifiers, Env, Contracts, Warns0, Sites0),
+    ListTag = case IsNonEmpty of true -> nonempty_list; false -> list end,
+    {{ListTag, prisma_type:widen(ElemType)}, Env, Warns, Sites};
 infer_expr(Mod, MFA, {bc, _, Template, Qualifiers}, Env, Contracts, Warns0, Sites0) ->
-    {Warns, Sites} = infer_comprehension(Mod, MFA, Template, Qualifiers, Env, Contracts, Warns0, Sites0),
+    {_ElemType, _IsNonEmpty, Warns, Sites} = infer_comprehension(Mod, MFA, Template, Qualifiers, Env, Contracts, Warns0, Sites0),
     {{binary, 0, 1}, Env, Warns, Sites};
 infer_expr(Mod, MFA, {record, _, _Name, Fields}, Env, Contracts, Warns0, Sites0) ->
     {Warns, Sites} = infer_effects(Mod, MFA, record_field_exprs(Fields), Env, Contracts, Warns0, Sites0),
@@ -1117,16 +1176,37 @@ bin_element_exprs(Elements) ->
     lists:append([[Expr | case Size of default -> []; _ -> [Size] end]
                   || {bin_element, _, Expr, Size, _} <- Elements]).
 
+check_bin_sizes(_Mod, _MFA, [], _Env, _Contracts, Warns) ->
+    Warns;
+check_bin_sizes(Mod, MFA, [{bin_element, _, _Expr, default, _} | Rest], Env, Contracts, Warns) ->
+    check_bin_sizes(Mod, MFA, Rest, Env, Contracts, Warns);
+check_bin_sizes(Mod, MFA, [{bin_element, Anno, _Expr, Size, _} | Rest], Env, Contracts, Warns) ->
+    {SizeType, _, _, _} = infer_expr(Mod, MFA, Size, Env, Contracts, [], []),
+    Warns1 = case SizeType =/= none andalso prisma_type:meet(SizeType, integer) =:= none of
+        true ->
+            Msg = iolist_to_binary(
+                io_lib:format("Bitstring segment size of type ~p is disjoint from expected integer", [SizeType])
+            ),
+            W = #prisma_warning{
+                kind = discrepancy,
+                mfa = MFA,
+                line = erl_anno:line(Anno),
+                message = Msg,
+                actual = SizeType,
+                expected = integer
+            },
+            [W | Warns];
+        false ->
+            Warns
+    end,
+    check_bin_sizes(Mod, MFA, Rest, Env, Contracts, Warns1).
+
 record_field_exprs(Fields) ->
     [Expr || {record_field, _, _Key, Expr} <- Fields].
 
-%% Clauses whose patterns are matched against something unknown (funs, catch, receive, the `of` of a try): each pattern
+%% Clauses whose patterns are matched against something unknown (catch, receive, the `of` of a try): each pattern
 %% binds its variables to `any`, the guard is applied, the body is inferred; nothing flows out and nothing is reported
 %% about the clauses themselves.
-infer_nested_clauses(Mod, MFA, Clauses, Env0, Contracts, Warns0, Sites0) ->
-    {_, Warns, Sites} = infer_nested_clauses_typed(Mod, MFA, Clauses, Env0, Contracts, Warns0, Sites0),
-    {Warns, Sites}.
-
 infer_nested_clauses_typed(Mod, MFA, Clauses, Env0, Contracts, Warns0, Sites0) ->
     {TypesRev, Warns, Sites} = lists:foldl(
         fun({clause, _, Pats, Guards, Body}, {Ts, W, S}) ->
@@ -1154,18 +1234,41 @@ infer_nested_clauses_typed(Mod, MFA, Clauses, Env0, Contracts, Warns0, Sites0) -
 
 %% [Template || Qualifiers]: generators bind their pattern to `any`, filters are expressions, the template is inferred last.
 infer_comprehension(Mod, MFA, Template, Qualifiers, Env0, Contracts, Warns0, Sites0) ->
-    {Env, Warns1, Sites1} = lists:foldl(
-        fun({Gen, _, Pat, Source}, {E, W, S}) when Gen =:= generate; Gen =:= generate_strict;
-                                                   Gen =:= b_generate; Gen =:= b_generate_strict ->
-                {_, _, W1, S1} = infer_expr(Mod, MFA, Source, E, Contracts, W, S),
+    {Env, IsNonEmpty, Warns1, Sites1} = lists:foldl(
+        fun({Gen, GAnno, Pat, Source}, {E, NE, W, S}) when Gen =:= generate; Gen =:= generate_strict ->
+                {SrcType, _, W1, S1} = infer_expr(Mod, MFA, Source, E, Contracts, W, S),
+                W2 = case SrcType =/= none andalso prisma_type:meet(SrcType, {list, any}) =:= none of
+                    true ->
+                        Msg = iolist_to_binary(io_lib:format("List comprehension generator requires a list, got ~p", [SrcType])),
+                        [make_warning(discrepancy, MFA, GAnno, Msg) | W1];
+                    false ->
+                        W1
+                end,
+                ElemExpected = case extract_list_elem(SrcType) of
+                    none -> any;
+                    ET -> ET
+                end,
+                {_, E1} = bind_pattern(Pat, ElemExpected, E),
+                IrrefutablePat = case Pat of {var, _, _} -> true; _ -> false end,
+                NE1 = NE andalso IrrefutablePat andalso is_tuple(SrcType) andalso element(1, SrcType) =:= nonempty_list,
+                {E1, NE1, W2, S1};
+           ({Gen, GAnno, Pat, Source}, {E, _NE, W, S}) when Gen =:= b_generate; Gen =:= b_generate_strict ->
+                {SrcType, _, W1, S1} = infer_expr(Mod, MFA, Source, E, Contracts, W, S),
+                W2 = case SrcType =/= none andalso prisma_type:meet(SrcType, {binary, 0, 1}) =:= none of
+                    true ->
+                        Msg = iolist_to_binary(io_lib:format("Bitstring comprehension generator requires a bitstring, got ~p", [SrcType])),
+                        [make_warning(discrepancy, MFA, GAnno, Msg) | W1];
+                    false ->
+                        W1
+                end,
                 {_, E1} = bind_pattern(Pat, any, E),
-                {E1, W1, S1};
-           (Filter, {E, W, S}) ->
+                {E1, false, W2, S1};
+           (Filter, {E, _NE, W, S}) ->
                 {_, _, W1, S1} = infer_expr(Mod, MFA, Filter, E, Contracts, W, S),
-                {E, W1, S1}
-        end, {Env0, Warns0, Sites0}, Qualifiers),
-    {_, _, Warns, Sites} = infer_expr(Mod, MFA, Template, Env, Contracts, Warns1, Sites1),
-    {Warns, Sites}.
+                {E, false, W1, S1}
+        end, {Env0, Qualifiers =/= [], Warns0, Sites0}, Qualifiers),
+    {ElemType, _, Warns, Sites} = infer_expr(Mod, MFA, Template, Env, Contracts, Warns1, Sites1),
+    {ElemType, IsNonEmpty, Warns, Sites}.
 
 infer_expr_list(Mod, MFA, Exprs, Env0, Contracts, Warns0, Sites0) ->
     lists:foldl(
@@ -1208,6 +1311,9 @@ infer_binop(MFA, Anno, Op, LAst, LType, RAst, RType, Env0, Warns, Sites)
             end,
             {Ret, Env1, Warns, Sites}
     end;
+infer_binop(MFA, Anno, '/', _LAst, _LType, _RAst, {int_lit, 0}, Env0, Warns, Sites) ->
+    Msg = <<"Division '/' by zero will fail with badarith">>,
+    {none, Env0, [make_warning(discrepancy, MFA, Anno, Msg) | Warns], Sites};
 infer_binop(MFA, Anno, '/', LAst, LType, RAst, RType, Env0, Warns, Sites) ->
     LM = prisma_type:meet(LType, number),
     RM = prisma_type:meet(RType, number),
@@ -1219,6 +1325,10 @@ infer_binop(MFA, Anno, '/', LAst, LType, RAst, RType, Env0, Warns, Sites) ->
             Env1 = constrain_ast_var(LAst, number, constrain_ast_var(RAst, number, Env0)),
             {float, Env1, Warns, Sites}
     end;
+infer_binop(MFA, Anno, Op, _LAst, _LType, _RAst, {int_lit, 0}, Env0, Warns, Sites)
+  when Op =:= 'div'; Op =:= 'rem' ->
+    Msg = iolist_to_binary(io_lib:format("Integer operator '~s' by zero will fail with badarith", [Op])),
+    {none, Env0, [make_warning(discrepancy, MFA, Anno, Msg) | Warns], Sites};
 infer_binop(MFA, Anno, Op, LAst, LType, RAst, RType, Env0, Warns, Sites)
   when Op =:= 'div'; Op =:= 'rem'; Op =:= 'band'; Op =:= 'bor'; Op =:= 'bxor'; Op =:= 'bsl'; Op =:= 'bsr' ->
     LM = prisma_type:meet(LType, integer),
@@ -1255,16 +1365,25 @@ infer_binop(MFA, Anno, Op, LAst, LType, RAst, RType, Env0, Warns, Sites)
             Env1 = constrain_ast_var(LAst, boolean, constrain_ast_var(RAst, boolean, Env0)),
             {boolean, Env1, Warns, Sites}
     end;
-infer_binop(MFA, Anno, Op, LAst, LType, _RAst, RType, Env0, Warns, Sites)
-  when Op =:= '++'; Op =:= '--' ->
+infer_binop(MFA, Anno, '--', LAst, LType, RAst, RType, Env0, Warns, Sites) ->
+    LM = prisma_type:meet(LType, {list, any}),
+    RM = prisma_type:meet(RType, {list, any}),
+    case (LM =:= none andalso LType =/= none) orelse (RM =:= none andalso RType =/= none) of
+        true ->
+            Msg = iolist_to_binary(io_lib:format("List operator '--' requires lists, got (~p, ~p)", [LType, RType])),
+            {none, Env0, [make_warning(discrepancy, MFA, Anno, Msg) | Warns], Sites};
+        false ->
+            Env1 = constrain_ast_var(LAst, {list, any}, constrain_ast_var(RAst, {list, any}, Env0)),
+            {LType, Env1, Warns, Sites}
+    end;
+infer_binop(MFA, Anno, '++', LAst, LType, _RAst, RType, Env0, Warns, Sites) ->
     case prisma_type:meet(LType, {list, any}) of
         none when LType =/= none ->
-            Msg = iolist_to_binary(io_lib:format("List operator '~s' requires a list on the left-hand side, got ~p", [Op, LType])),
+            Msg = iolist_to_binary(io_lib:format("List operator '++' requires a list on the left-hand side, got ~p", [LType])),
             {none, Env0, [make_warning(discrepancy, MFA, Anno, Msg) | Warns], Sites};
         _ ->
             Env1 = constrain_ast_var(LAst, {list, any}, Env0),
-            Ret = case Op of '++' -> prisma_type:join(LType, RType); '--' -> LType end,
-            {Ret, Env1, Warns, Sites}
+            {prisma_type:join(LType, RType), Env1, Warns, Sites}
     end;
 infer_binop(_MFA, _Anno, Op, _LAst, LType, _RAst, RType, Env, Warns, Sites)
   when Op =:= '>'; Op =:= '>='; Op =:= '<'; Op =:= '=<';
@@ -1422,6 +1541,14 @@ is_numeric_type({union, Members}) ->
     Members =/= [] andalso lists:all(fun is_numeric_type/1, Members);
 is_numeric_type(_) -> false.
 
+infer_unop(MFA, Anno, 'bnot', ArgAst, ArgType, Env0, Warns, Sites) ->
+    case prisma_type:meet(ArgType, integer) of
+        none when ArgType =/= none ->
+            Msg = iolist_to_binary(io_lib:format("Unary 'bnot' requires integer, got ~p", [ArgType])),
+            {none, Env0, [make_warning(discrepancy, MFA, Anno, Msg) | Warns], Sites};
+        _ ->
+            {integer, constrain_ast_var(ArgAst, integer, Env0), Warns, Sites}
+    end;
 infer_unop(MFA, Anno, 'not', ArgAst, ArgType, Env0, Warns, Sites) ->
     case prisma_type:meet(ArgType, boolean) of
         none when ArgType =/= none ->
@@ -1503,6 +1630,9 @@ arith_result_type(_Op, float, _) -> float;
 arith_result_type(_Op, _, float) -> float;
 arith_result_type(_Op, number, _) -> number;
 arith_result_type(_Op, _, number) -> number;
+arith_result_type('+', {int_lit, A}, {int_lit, B}) -> {int_lit, A + B};
+arith_result_type('-', {int_lit, A}, {int_lit, B}) -> {int_lit, A - B};
+arith_result_type('*', {int_lit, A}, {int_lit, B}) -> {int_lit, A * B};
 arith_result_type('-', pos_integer, {int_lit, 1}) -> non_neg_integer;
 arith_result_type(Op, L, R) -> integer_with_sign(Op, sign(L), sign(R)).
 
@@ -1584,8 +1714,51 @@ find_opaque_deconstruction(Mod, {cons, _, HPat, TPat}, {nonempty_list, Elem}) ->
         none -> find_opaque_deconstruction(Mod, TPat, {list, Elem});
         Found -> Found
     end;
+find_opaque_deconstruction(Mod, {map, _, PatFields}, {map, TypeFields}) ->
+    find_opaque_in_map_fields(Mod, PatFields, TypeFields);
 find_opaque_deconstruction(_Mod, _Pat, _Type) ->
     none.
+
+find_opaque_in_map_fields(_Mod, [], _TypeFields) ->
+    none;
+find_opaque_in_map_fields(Mod, [{map_field_exact, _, {atom, _, K}, VPat} | Rest], TypeFields) ->
+    Matches = [FV || {_Kind, {atom_lit, FK}, FV} <- TypeFields, FK =:= K],
+    case Matches of
+        [FV | _] ->
+            case find_opaque_deconstruction(Mod, VPat, FV) of
+                none -> find_opaque_in_map_fields(Mod, Rest, TypeFields);
+                Found -> Found
+            end;
+        [] ->
+            find_opaque_in_map_fields(Mod, Rest, TypeFields)
+    end;
+find_opaque_in_map_fields(Mod, [_ | Rest], TypeFields) ->
+    find_opaque_in_map_fields(Mod, Rest, TypeFields).
+
+exact_map_update_warnings(MFA, Anno, {map, [_ | _] = BaseFields}, MapFields) ->
+    IsStruct = lists:any(fun({_, {atom_lit, '__struct__'}, _}) -> true; (_) -> false end, BaseFields),
+    AllExact = not IsStruct andalso lists:all(fun({exact, _, _}) -> true; (_) -> false end, BaseFields),
+    case AllExact of
+        false ->
+            [];
+        true ->
+            lists:filtermap(
+                fun({exact, KType, _}) ->
+                    case lists:any(fun({_, BK, _}) -> prisma_type:meet(KType, BK) =/= none end, BaseFields) of
+                        true -> false;
+                        false ->
+                            Msg = iolist_to_binary(
+                                io_lib:format("Exact map update will fail with badkey: key ~p is not present in map", [KType])
+                            ),
+                            {true, make_warning(discrepancy, MFA, Anno, Msg)}
+                    end;
+                   (_) -> false
+                end,
+                MapFields
+            )
+    end;
+exact_map_update_warnings(_MFA, _Anno, _BaseType, _MapFields) ->
+    [].
 
 find_opaque_in_pairs(_Mod, [], []) ->
     none;
@@ -1621,19 +1794,23 @@ infer_case(Mod, MFA, Anno, ScrutType, Clauses, Env0, Contracts, Warns0, Sites0, 
                 [] -> {any, Env0};
                 _ -> {any, Env0}
             end,
+            OpaqueWarns = case Pats of
+                [SP] -> opaque_deconstruction_warnings(Mod, MFA, CAnno, SP, ScrutType);
+                _ -> []
+            end,
             case PatResult of
                 {none, _} when ScrutType =/= none ->
                     PWarns = case IsClauseGen of
                         true -> [];
                         false -> [make_warning(dead_code, MFA, CAnno, <<"Clause pattern cannot match scrutinee type">>)]
                     end,
-                    {RetsAcc, EnvsAcc, PWarns ++ WAcc, SAcc, Remaining};
+                    {RetsAcc, EnvsAcc, OpaqueWarns ++ PWarns ++ WAcc, SAcc, Remaining};
                 _ ->
                     %% what is left of the scrutinee for this clause: what the earlier clauses without a guard did not take
                     case bind_clause_pattern(Pats, Remaining, Env0) of
                         none ->
                             %% covered by the clauses before it: nothing is said (a catch-all after exhaustive clauses is common)
-                            {RetsAcc, EnvsAcc, WAcc, SAcc, Remaining};
+                            {RetsAcc, EnvsAcc, OpaqueWarns ++ WAcc, SAcc, Remaining};
                         {ok, CEnv0} ->
                             CEnvRef = refine_case_scrutinee(Scrutinee, Pats, CEnv0, Contracts),
                             TestWarns = case IsClauseGen of
@@ -1650,10 +1827,10 @@ infer_case(Mod, MFA, Anno, ScrutType, Clauses, Env0, Contracts, Warns0, Sites0, 
                                         true -> [];
                                         false -> [make_warning(dead_code, MFA, CAnno, <<"Clause guard cannot succeed">>)]
                                     end,
-                                    {RetsAcc, EnvsAcc, TestWarns ++ GWarns ++ WAcc, SAcc, Remaining1};
+                                    {RetsAcc, EnvsAcc, OpaqueWarns ++ TestWarns ++ GWarns ++ WAcc, SAcc, Remaining1};
                                 {ok, CEnv1} ->
                                     CEnv1Ref = refine_match_scrutinee_vars(Scrutinee, Pats, Remaining, CEnv1),
-                                    {CRet, CEnv2, WNext, SNext} = infer_body(Mod, MFA, CBody, CEnv1Ref, Contracts, TestWarns ++ WAcc, SAcc),
+                                    {CRet, CEnv2, WNext, SNext} = infer_body(Mod, MFA, CBody, CEnv1Ref, Contracts, OpaqueWarns ++ TestWarns ++ WAcc, SAcc),
                                     {[CRet | RetsAcc], [CEnv2 | EnvsAcc], WNext, SNext, Remaining1}
                             end
                     end
@@ -1776,19 +1953,200 @@ has_unknown(_) -> false.
 
 infer_call(Mod, CallerMFA, Anno, Target, ArgAsts, ArgTypes, Env0, Contracts, Warns0, Sites0) ->
     Line = erl_anno:line(Anno),
-    case resolve_call_target(Mod, Target, length(ArgTypes), Contracts) of
+    case resolve_call_target(Mod, CallerMFA, Target, length(ArgTypes), Env0, Contracts) of
+        {ok_union, CalleeMFAs} ->
+            Results = [
+                infer_call(Mod, CallerMFA, Anno, {remote, Anno, {atom, Anno, CM}, {atom, Anno, CF}},
+                           ArgAsts, ArgTypes, Env0, Contracts, [], [])
+                || {CM, CF, _} <- CalleeMFAs
+            ],
+            Rets = [R || {R, _, _, _} <- Results, R =/= none],
+            AllSites = lists:append([S || {_, _, _, S} <- Results]),
+            AllWarns = lists:append([W || {_, _, W, _} <- Results]),
+            FinalRet = case Rets of
+                [] -> none;
+                _ -> prisma_type:normalize_union(Rets)
+            end,
+            FinalWarns = case Rets of
+                [] -> AllWarns ++ Warns0;
+                _ -> Warns0
+            end,
+            {FinalRet, Env0, FinalWarns, AllSites ++ Sites0};
         {ok, {erlang, ExitFn, Arity} = CalleeMFA}
           when (ExitFn =:= error andalso (Arity =:= 1 orelse Arity =:= 2 orelse Arity =:= 3));
                (ExitFn =:= exit andalso Arity =:= 1);
                (ExitFn =:= throw andalso Arity =:= 1);
                (ExitFn =:= halt andalso (Arity =:= 0 orelse Arity =:= 1 orelse Arity =:= 2)) ->
             {none, Env0, Warns0, [{Line, CalleeMFA, ArgTypes} | Sites0]};
+        {ok, {erlang, apply, 2} = ApplyMFA} ->
+            case ArgAsts of
+                [FunAst, ListAst] ->
+                    case extract_apply_args(ListAst) of
+                        {ok, RealArgAsts} ->
+                            {RealArgTypes, EnvA, WarnsA, SitesA} = infer_expr_list(Mod, CallerMFA, RealArgAsts, Env0, Contracts, Warns0, Sites0),
+                            infer_call(Mod, CallerMFA, Anno, FunAst, RealArgAsts, RealArgTypes, EnvA, Contracts, WarnsA, SitesA);
+                        error ->
+                            Sites1 = [site(Env0, Line, ApplyMFA, ArgTypes) | Sites0],
+                            {any, Env0, Warns0, Sites1}
+                    end;
+                _ ->
+                    Sites1 = [site(Env0, Line, ApplyMFA, ArgTypes) | Sites0],
+                    {any, Env0, Warns0, Sites1}
+            end;
+        {ok, {erlang, apply, 3} = ApplyMFA} ->
+            case {ArgTypes, ArgAsts} of
+                {[{atom_lit, CM}, {atom_lit, CF}, _], [_, _, ListAst]} ->
+                    case extract_apply_args(ListAst) of
+                        {ok, RealArgAsts} ->
+                            {RealArgTypes, EnvA, WarnsA, SitesA} = infer_expr_list(Mod, CallerMFA, RealArgAsts, Env0, Contracts, Warns0, Sites0),
+                            infer_call(Mod, CallerMFA, Anno, {remote, Anno, {atom, Anno, CM}, {atom, Anno, CF}},
+                                       RealArgAsts, RealArgTypes, EnvA, Contracts, WarnsA, SitesA);
+                        error ->
+                            Sites1 = [site(Env0, Line, ApplyMFA, ArgTypes) | Sites0],
+                            {any, Env0, Warns0, Sites1}
+                    end;
+                _ ->
+                    Sites1 = [site(Env0, Line, ApplyMFA, ArgTypes) | Sites0],
+                    {any, Env0, Warns0, Sites1}
+            end;
         {ok, {erlang, Bif, Arity} = CalleeMFA} ->
             Sites1 = [site(Env0, Line, CalleeMFA, ArgTypes) | Sites0],
             case bif_signature(Bif, Arity) of
                 {ok, ExpectedArgs, RetType0} ->
                     RetType = bif_return_type(Bif, ArgTypes, RetType0, Contracts),
-                    apply_callee_signature(CallerMFA, Line, CalleeMFA, ArgAsts, ArgTypes, ExpectedArgs, RetType, Env0, Warns0, Sites1);
+                    {ResType, Env1, Warns1, Sites2} = apply_callee_signature(CallerMFA, Line, CalleeMFA, ArgAsts, ArgTypes, ExpectedArgs, RetType, Env0, Warns0, Sites1),
+                    ExtraCheck = case Bif =:= binary_part andalso Arity =:= 3 of
+                        true -> check_binary_part_bounds(ArgAsts, ArgTypes, CallerMFA, Line, CalleeMFA);
+                        false -> check_special_bif_args(Bif, ArgTypes, CallerMFA, Line, CalleeMFA)
+                    end,
+                    case ExtraCheck of
+                        {fail, W} ->
+                            {none, Env1, [W | Warns1], Sites2};
+                        ok ->
+                            {ResType, Env1, Warns1, Sites2}
+                    end;
+                error ->
+                    {any, Env0, Warns0, Sites1}
+            end;
+        {ok, {maps, from_list, 1} = CalleeMFA} ->
+            Sites1 = [site(Env0, Line, CalleeMFA, ArgTypes) | Sites0],
+            [ListType] = ArgTypes,
+            RetType = maps_from_list_type(ListType),
+            {RetType, Env0, Warns0, Sites1};
+        {ok, {lists, foldl, 3} = CalleeMFA} ->
+            Sites1 = [site(Env0, Line, CalleeMFA, ArgTypes) | Sites0],
+            case ArgAsts of
+                [{'fun', _, {clauses, FunClauses}}, _InitAst, _ListAst] ->
+                    [_, InitType, ListType] = ArgTypes,
+                    case InitType =:= any andalso (ListType =:= any orelse ListType =:= {list, any}) of
+                        true ->
+                            {any, Env0, Warns0, Sites1};
+                        false ->
+                            infer_lists_foldl(Mod, CallerMFA, FunClauses, InitType, ListType, Env0, Contracts, Warns0, Sites1)
+                    end;
+                _ ->
+                    {any, Env0, Warns0, Sites1}
+            end;
+        {ok, {binary, part, 3} = CalleeMFA} ->
+            Sites1 = [site(Env0, Line, CalleeMFA, ArgTypes) | Sites0],
+            {ResType, Env1, Warns1, Sites2} = apply_callee_signature(
+                CallerMFA, Line, CalleeMFA, ArgAsts, ArgTypes,
+                [{binary, 0, 8}, non_neg_integer, integer], {binary, 0, 8},
+                Env0, Warns0, Sites1
+            ),
+            case check_binary_part_bounds(ArgAsts, ArgTypes, CallerMFA, Line, CalleeMFA) of
+                {fail, W} -> {none, Env1, [W | Warns1], Sites2};
+                ok -> {ResType, Env1, Warns1, Sites2}
+            end;
+        {ok, {'Elixir.Map', 'fetch!', 2} = CalleeMFA} ->
+            Sites1 = [site(Env0, Line, CalleeMFA, ArgTypes) | Sites0],
+            [MapType, KeyType] = ArgTypes,
+            RetType = map_get_return_type(KeyType, MapType),
+            case check_special_bif_args(map_get, [KeyType, MapType], CallerMFA, Line, CalleeMFA) of
+                {fail, W} -> {none, Env0, [W | Warns0], Sites1};
+                ok -> {RetType, Env0, Warns0, Sites1}
+            end;
+        {ok, {'Elixir.Map', put, 3} = CalleeMFA} ->
+            Sites1 = [site(Env0, Line, CalleeMFA, ArgTypes) | Sites0],
+            [MapType, KeyType, ValType] = ArgTypes,
+            RetType = case prisma_type:meet(MapType, any_map) of
+                none -> any_map;
+                _ -> update_map_type(MapType, [{exact, KeyType, ValType}])
+            end,
+            {RetType, Env0, Warns0, Sites1};
+        {ok, {'Elixir.Map', merge, 2} = CalleeMFA} ->
+            Sites1 = [site(Env0, Line, CalleeMFA, ArgTypes) | Sites0],
+            [Map1, Map2] = ArgTypes,
+            RetType = case Map2 of
+                {map, Fields2} -> update_map_type(Map1, Fields2);
+                _ -> any_map
+            end,
+            {RetType, Env0, Warns0, Sites1};
+        {ok, {'Elixir.Map', delete, 2} = CalleeMFA} ->
+            Sites1 = [site(Env0, Line, CalleeMFA, ArgTypes) | Sites0],
+            [MapType, KeyType] = ArgTypes,
+            RetType = map_delete_type(MapType, KeyType),
+            {RetType, Env0, Warns0, Sites1};
+        {ok, {'Elixir.Map', get, 2} = CalleeMFA} ->
+            Sites1 = [site(Env0, Line, CalleeMFA, ArgTypes) | Sites0],
+            [MapType, KeyType] = ArgTypes,
+            RetType = map_get_default_return(KeyType, MapType, {atom_lit, nil}),
+            {RetType, Env0, Warns0, Sites1};
+        {ok, {'Elixir.Map', get, 3} = CalleeMFA} ->
+            Sites1 = [site(Env0, Line, CalleeMFA, ArgTypes) | Sites0],
+            [MapType, KeyType, DefaultType] = ArgTypes,
+            RetType = map_get_default_return(KeyType, MapType, DefaultType),
+            {RetType, Env0, Warns0, Sites1};
+        {ok, {'Elixir.Keyword', 'fetch!', 2} = CalleeMFA} ->
+            Sites1 = [site(Env0, Line, CalleeMFA, ArgTypes) | Sites0],
+            [KwType, KeyType] = ArgTypes,
+            case keyword_fetch_bang(KwType, KeyType, CallerMFA, Line, CalleeMFA) of
+                {fail, W} -> {none, Env0, [W | Warns0], Sites1};
+                {ok, RetType} -> {RetType, Env0, Warns0, Sites1}
+            end;
+        {ok, {'Elixir.Keyword', get, 2} = CalleeMFA} ->
+            Sites1 = [site(Env0, Line, CalleeMFA, ArgTypes) | Sites0],
+            [KwType, KeyType] = ArgTypes,
+            RetType = keyword_get_return(KwType, KeyType, {atom_lit, nil}),
+            {RetType, Env0, Warns0, Sites1};
+        {ok, {'Elixir.Keyword', get, 3} = CalleeMFA} ->
+            Sites1 = [site(Env0, Line, CalleeMFA, ArgTypes) | Sites0],
+            [KwType, KeyType, DefaultType] = ArgTypes,
+            RetType = keyword_get_return(KwType, KeyType, DefaultType),
+            {RetType, Env0, Warns0, Sites1};
+        {ok, {'Elixir.Access', get, 2} = CalleeMFA} ->
+            Sites1 = [site(Env0, Line, CalleeMFA, ArgTypes) | Sites0],
+            [ContainerType, KeyType] = ArgTypes,
+            RetType = case ContainerType of
+                {map, _} -> map_get_default_return(KeyType, ContainerType, {atom_lit, nil});
+                _ -> keyword_get_return(ContainerType, KeyType, {atom_lit, nil})
+            end,
+            {RetType, Env0, Warns0, Sites1};
+        {ok, {'Elixir.Kernel', elem, 2} = CalleeMFA} ->
+            Sites1 = [site(Env0, Line, CalleeMFA, ArgTypes) | Sites0],
+            [TupleType, IdxType] = ArgTypes,
+            [TupleAst, IdxAst] = ArgAsts,
+            AdjIdxType = case IdxType of
+                {int_lit, N} -> {int_lit, N + 1};
+                _ -> IdxType
+            end,
+            RetType = case AdjIdxType of
+                {int_lit, IdxN} when IdxN >= 1 -> tuple_elem_type(IdxN, TupleType);
+                _ -> any
+            end,
+            {ResType, Env1, Warns1, Sites2} = apply_callee_signature(
+                CallerMFA, Line, CalleeMFA, [TupleAst, IdxAst], [TupleType, IdxType],
+                [any_tuple, non_neg_integer], RetType, Env0, Warns0, Sites1
+            ),
+            case check_special_bif_args(element, [AdjIdxType, TupleType], CallerMFA, Line, CalleeMFA) of
+                {fail, W} -> {none, Env1, [W | Warns1], Sites2};
+                ok -> {ResType, Env1, Warns1, Sites2}
+            end;
+        {ok, {'Elixir.Keyword', split, 2} = CalleeMFA} ->
+            Sites1 = [site(Env0, Line, CalleeMFA, ArgTypes) | Sites0],
+            case keyword_split_return(ArgTypes, ArgAsts) of
+                {ok, SplitRet} ->
+                    {SplitRet, Env0, Warns0, Sites1};
                 error ->
                     {any, Env0, Warns0, Sites1}
             end;
@@ -1811,8 +2169,97 @@ infer_call(Mod, CallerMFA, Anno, Target, ArgAsts, ArgTypes, Env0, Contracts, War
                     end
             end;
         dynamic ->
-            {any, Env0, Warns0, Sites0}
+            case infer_expr(Mod, CallerMFA, Target, Env0, Contracts, [], []) of
+                {{fun_type, ExpectedArgs, RetType}, _, _, _} ->
+                    case length(ArgTypes) =:= length(ExpectedArgs) of
+                        true ->
+                            apply_callee_signature(CallerMFA, Line, {Mod, fun_call, length(ExpectedArgs)}, ArgAsts, ArgTypes, ExpectedArgs, RetType, Env0, Warns0, Sites0);
+                        false ->
+                            Msg = iolist_to_binary(
+                                io_lib:format("Function call arity mismatch: expected ~B argument(s), got ~B",
+                                              [length(ExpectedArgs), length(ArgTypes)])
+                            ),
+                            W = #prisma_warning{
+                                kind = discrepancy,
+                                mfa = CallerMFA,
+                                line = Line,
+                                message = Msg
+                            },
+                            {none, Env0, [W | Warns0], Sites0}
+                    end;
+                _ ->
+                    {any, Env0, Warns0, Sites0}
+            end
     end.
+
+infer_fun_expr(_Mod, _MFA, [], _Env, _Contracts, Warns0, Sites0) ->
+    {any, Warns0, Sites0};
+infer_fun_expr(Mod, MFA, [{clause, _, FirstPats, _, _} | _] = Clauses, Env, Contracts, Warns0, Sites0) ->
+    Arity = length(FirstPats),
+    AnyArgs = lists:duplicate(Arity, any),
+    {Results, Warns, Sites} = lists:foldl(
+        fun({clause, _, Pats, Guards, Body}, {ResAcc, WAcc, SAcc}) when length(Pats) =:= Arity ->
+            case bind_patterns(Pats, AnyArgs, Env) of
+                unreachable ->
+                    {ResAcc, WAcc, SAcc};
+                {ok, PatTypes, Env0} ->
+                    case apply_guard_disjunction(Guards, Env0, Contracts) of
+                        unreachable ->
+                            {ResAcc, WAcc, SAcc};
+                        {ok, Env1} ->
+                            {CRet, EnvFinal, CW, CS} = infer_body(Mod, MFA, Body, Env1, Contracts, WAcc, SAcc),
+                            RefinedArgs = [refine_pat_type(P, T, EnvFinal) || {P, T} <- lists:zip(Pats, PatTypes)],
+                            {[{RefinedArgs, CRet} | ResAcc], CW, CS}
+                    end
+            end;
+           (_, Acc) -> Acc
+        end,
+        {[], Warns0, Sites0},
+        Clauses
+    ),
+    case Results of
+        [] ->
+            {any, Warns, Sites};
+        _ ->
+            ArgVecs = [As || {As, _} <- lists:reverse(Results)],
+            RetTypes = [R || {_, R} <- lists:reverse(Results)],
+            {{fun_type, join_arg_vectors(Arity, ArgVecs), prisma_type:widen(prisma_type:normalize_union(RetTypes))}, Warns, Sites}
+    end.
+
+infer_named_fun_expr(_Mod, _MFA, _Name, [], _Env, _Contracts, Warns0, Sites0) ->
+    {any, Warns0, Sites0};
+infer_named_fun_expr(Mod, MFA, Name, [{clause, _, FirstPats, _, _} | _] = Clauses, Env, Contracts, Warns0, Sites0) ->
+    Arity = length(FirstPats),
+    SeedFun = {fun_type, lists:duplicate(Arity, any), none},
+    case infer_fun_expr(Mod, MFA, Clauses, Env#{Name => SeedFun}, Contracts, [], []) of
+        {{fun_type, _, _} = Pass1, _, _} ->
+            infer_fun_expr(Mod, MFA, Clauses, Env#{Name => Pass1}, Contracts, Warns0, Sites0);
+        {Other, W1, S1} ->
+            {Other, W1 ++ Warns0, S1 ++ Sites0}
+    end.
+
+capture_fun_type(MFA, Arity, Contracts) ->
+    case maps:find(MFA, Contracts) of
+        {ok, #func_contract{declared_specs = [Spec | _]}} ->
+            case prisma_type:unfold_bounded_fun(Spec) of
+                {fun_type, Args, Ret} when length(Args) =:= Arity -> {fun_type, Args, Ret};
+                _ -> {fun_type, lists:duplicate(Arity, any), any}
+            end;
+        {ok, #func_contract{inferred_type = {fun_type, Args, Ret}}} when length(Args) =:= Arity ->
+            {fun_type, Args, Ret};
+        _ ->
+            {fun_type, lists:duplicate(Arity, any), any}
+    end.
+
+extract_apply_args({nil, _}) ->
+    {ok, []};
+extract_apply_args({cons, _, H, T}) ->
+    case extract_apply_args(T) of
+        {ok, Rest} -> {ok, [H | Rest]};
+        error -> error
+    end;
+extract_apply_args(_) ->
+    error.
 
 infer_contract_call(Mod, CallerMFA, Line, {CalleeMod, _, _} = CalleeMFA, ArgAsts, ArgTypes, Env0, Contracts, Warns0, Sites1) ->
     case maps:find(CalleeMFA, Contracts) of
@@ -2052,9 +2499,94 @@ erase_unresolved({record, Name, Fields}) -> {record, Name, [{F, erase_unresolved
 erase_unresolved({fun_type, Args, Ret}) -> {fun_type, [erase_unresolved(A) || A <- Args], erase_unresolved(Ret)};
 erase_unresolved(Other) -> Other.
 
-resolve_call_target(_Mod, {remote, _, {atom, _, M}, {atom, _, F}}, Arity, _Contracts) ->
+check_special_bif_args(Bif, [nil], CallerMFA, Line, CalleeMFA)
+  when Bif =:= hd; Bif =:= tl ->
+    Msg = iolist_to_binary(
+        io_lib:format("Call to erlang:~s/1 will fail: argument #1 of type nil is empty list", [Bif])
+    ),
+    {fail, #prisma_warning{
+        kind = discrepancy,
+        mfa = CallerMFA,
+        line = Line,
+        message = Msg,
+        callee = CalleeMFA,
+        arg_idx = 1,
+        actual = nil,
+        expected = {nonempty_list, any}
+    }};
+check_special_bif_args(element, [{int_lit, N}, {tuple, Elems}], CallerMFA, Line, CalleeMFA)
+  when N > length(Elems) ->
+    Msg = iolist_to_binary(
+        io_lib:format("Call to erlang:element/2 will fail: index ~B is out of range for ~B-tuple", [N, length(Elems)])
+    ),
+    {fail, #prisma_warning{
+        kind = discrepancy,
+        mfa = CallerMFA,
+        line = Line,
+        message = Msg,
+        callee = CalleeMFA,
+        arg_idx = 1,
+        actual = {int_lit, N},
+        expected = {int_range, 1, length(Elems)}
+    }};
+check_special_bif_args(length, [{improper_list, _, Tail}], CallerMFA, Line, CalleeMFA) ->
+    case prisma_type:meet(Tail, {list, any}) of
+        none when Tail =/= none ->
+            Msg = iolist_to_binary(
+                io_lib:format("Call to erlang:length/1 will fail: argument #1 is an improper list with tail ~p", [Tail])
+            ),
+            {fail, #prisma_warning{
+                kind = discrepancy,
+                mfa = CallerMFA,
+                line = Line,
+                message = Msg,
+                callee = CalleeMFA,
+                arg_idx = 1,
+                actual = {improper_list, any, Tail},
+                expected = {list, any}
+            }};
+        _ ->
+            ok
+    end;
+check_special_bif_args(map_get, [KeyType, {map, [_ | _] = Fields}], CallerMFA, Line, CalleeMFA) ->
+    AllExact = lists:all(fun({exact, _, _}) -> true; (_) -> false end, Fields),
+    HasMatch = lists:any(fun({_, FK, _}) -> prisma_type:meet(KeyType, FK) =/= none end, Fields),
+    case AllExact andalso not HasMatch of
+        true ->
+            Msg = iolist_to_binary(
+                io_lib:format("Call to erlang:map_get/2 will fail: key ~p is not present in map", [KeyType])
+            ),
+            {fail, #prisma_warning{
+                kind = discrepancy,
+                mfa = CallerMFA,
+                line = Line,
+                message = Msg,
+                callee = CalleeMFA,
+                arg_idx = 1,
+                actual = KeyType,
+                expected = {map, Fields}
+            }};
+        false ->
+            ok
+    end;
+check_special_bif_args(_Bif, _ArgTypes, _CallerMFA, _Line, _CalleeMFA) ->
+    ok.
+
+resolve_call_target(_Mod, _CallerMFA, {remote, _, {atom, _, M}, {atom, _, F}}, Arity, _Env, _Contracts) ->
     {ok, {M, F, Arity}};
-resolve_call_target(Mod, {atom, _, F}, Arity, Contracts) ->
+resolve_call_target(Mod, CallerMFA, {remote, _, ModAst, {atom, _, F}}, Arity, Env, Contracts) ->
+    case infer_expr(Mod, CallerMFA, ModAst, Env, Contracts, [], []) of
+        {{atom_lit, M}, _, _, _} ->
+            {ok, {M, F, Arity}};
+        {{union, Members}, _, _, _} ->
+            case lists:all(fun({atom_lit, _}) -> true; (_) -> false end, Members) of
+                true -> {ok_union, [{M, F, Arity} || {atom_lit, M} <- Members]};
+                false -> dynamic
+            end;
+        _ ->
+            dynamic
+    end;
+resolve_call_target(Mod, _CallerMFA, {atom, _, F}, Arity, _Env, Contracts) ->
     LocalMFA = {Mod, F, Arity},
     case maps:is_key(LocalMFA, Contracts) of
         true ->
@@ -2065,7 +2597,7 @@ resolve_call_target(Mod, {atom, _, F}, Arity, Contracts) ->
                 false -> {ok, LocalMFA}
             end
     end;
-resolve_call_target(_Mod, _Dynamic, _Arity, _Contracts) ->
+resolve_call_target(_Mod, _CallerMFA, _Dynamic, _Arity, _Env, _Contracts) ->
     dynamic.
 
 apply_callee_signature(CallerMFA, Line, CalleeMFA, ArgAsts, ActualArgs, ExpectedArgs, RetType, Env0, Warns0, Sites) ->
@@ -2221,8 +2753,11 @@ tuple_elem_type(_N, _Other) ->
 
 bif_signature(length, 1) -> {ok, [{list, any}], non_neg_integer};
 bif_signature(map_get, 2) -> {ok, [any, any_map], any};
+bif_signature(binary_part, 2) -> {ok, [{binary, 0, 8}, {tuple, [non_neg_integer, integer]}], {binary, 0, 8}};
+bif_signature(binary_part, 3) -> {ok, [{binary, 0, 8}, non_neg_integer, integer], {binary, 0, 8}};
 %% BIFs that always return integers. Arguments are left as `any`: their types are checked against the spec of the BIF elsewhere.
 bif_signature(iolist_size, 1) -> {ok, [any], non_neg_integer};
+bif_signature(iolist_to_binary, 1) -> {ok, [any], {binary, 0, 8}};
 bif_signature(size, 1) -> {ok, [any], non_neg_integer};
 bif_signature(external_size, 1) -> {ok, [any], non_neg_integer};
 bif_signature(external_size, 2) -> {ok, [any, any], non_neg_integer};
@@ -2276,6 +2811,220 @@ elixir_builtin_signature({'Elixir.Enum', '__in__', 2}) -> {ok, [any, any], boole
 elixir_builtin_signature({'Elixir.IO', warn, 1}) -> {ok, [any], {atom_lit, ok}};
 elixir_builtin_signature({'Elixir.IO', warn, 2}) -> {ok, [any, any], {atom_lit, ok}};
 elixir_builtin_signature(_) -> error.
+
+keyword_split_return([OptsType, _KeysType], [_OptsAst, KeysAst]) ->
+    case {extract_atom_list(KeysAst), keyword_elem_members(OptsType)} of
+        {{ok, Keys}, {ok, Members}} ->
+            KeySet = [K || K <- Keys],
+            KeyUnion = prisma_type:normalize_union([{atom_lit, K} || K <- KeySet]),
+            {Sel, Rest} = lists:foldl(
+                fun(M, {SAcc, RAcc}) ->
+                    case M of
+                        {tuple, [{atom_lit, K}, _Val]} ->
+                            case lists:member(K, KeySet) of
+                                true -> {[M | SAcc], RAcc};
+                                false -> {SAcc, [M | RAcc]}
+                            end;
+                        {tuple, [KT, Val]} ->
+                            case prisma_type:meet(KT, KeyUnion) of
+                                none -> {SAcc, [M | RAcc]};
+                                NarrowK -> {[{tuple, [NarrowK, Val]} | SAcc], [M | RAcc]}
+                            end;
+                        _ ->
+                            {[M | SAcc], [M | RAcc]}
+                    end
+                end,
+                {[], []},
+                Members
+            ),
+            SelList = case Sel of [] -> nil; _ -> {list, prisma_type:normalize_union(Sel)} end,
+            RestList = case Rest of [] -> nil; _ -> {list, prisma_type:normalize_union(Rest)} end,
+            {ok, {tuple, [SelList, RestList]}};
+        _ ->
+            error
+    end;
+keyword_split_return(_, _) ->
+    error.
+
+extract_atom_list({nil, _}) ->
+    {ok, []};
+extract_atom_list({cons, _, {atom, _, A}, Tail}) ->
+    case extract_atom_list(Tail) of
+        {ok, Rest} -> {ok, [A | Rest]};
+        error -> error
+    end;
+extract_atom_list(_) ->
+    error.
+
+keyword_elem_members({list, Elem}) -> {ok, union_members(Elem)};
+keyword_elem_members({nonempty_list, Elem}) -> {ok, union_members(Elem)};
+keyword_elem_members(nil) -> {ok, []};
+keyword_elem_members(_) -> error.
+
+union_members({union, Ms}) -> Ms;
+union_members(Other) -> [Other].
+
+maps_from_list_type(ListType) ->
+    FieldTag = case ListType of
+        {nonempty_list, _} -> exact;
+        _ -> assoc
+    end,
+    case extract_list_elem(ListType) of
+        none ->
+            any_map;
+        ElemType ->
+            Pairs = [P || {tuple, [_, _]} = P <- union_members(ElemType)],
+            case length(Pairs) =:= length(union_members(ElemType)) andalso Pairs =/= [] of
+                true ->
+                    Fields = [{FieldTag, K, V} || {tuple, [K, V]} <- Pairs],
+                    {map, lists:usort(Fields)};
+                false ->
+                    any_map
+            end
+    end.
+
+infer_lists_foldl(Mod, CallerMFA, FunClauses, InitType, ListType, Env, Contracts, Warns0, Sites) ->
+    ElemType = case extract_list_elem(ListType) of
+        none -> any;
+        ET -> ET
+    end,
+    Pass = fun(AccType) ->
+        lists:foldl(
+            fun({clause, _, Pats, Guards, Body}, {RetsAcc, WAcc, SAcc}) when length(Pats) =:= 2 ->
+                case infer_clause(Mod, CallerMFA, {clause, erl_anno:new(1), Pats, Guards, Body},
+                                  [[ElemType, AccType]], [ElemType, AccType], Env, Contracts) of
+                    {{ok, _CArgs, CRet, CW, CS}, _} ->
+                        {[CRet | RetsAcc], CW ++ WAcc, CS ++ SAcc};
+                    {{unreachable, CW}, _} ->
+                        {RetsAcc, CW ++ WAcc, SAcc}
+                end;
+               (_, Acc) -> Acc
+            end,
+            {[], [], []},
+            FunClauses
+        )
+    end,
+    {Rets1, W1, S1} = Pass(InitType),
+    {FinalRets, FinalW, FinalS} = case Rets1 of
+        [] -> {[], W1, S1};
+        _ ->
+            Acc2 = prisma_type:join(InitType, prisma_type:normalize_union(Rets1)),
+            case Acc2 =:= InitType of
+                true -> {Rets1, W1, S1};
+                false -> Pass(Acc2)
+            end
+    end,
+    RetType = case FinalRets of
+        [] -> InitType;
+        _ ->
+            Joined = prisma_type:normalize_union(FinalRets),
+            case ListType of
+                {nonempty_list, _} -> Joined;
+                _ -> prisma_type:join(InitType, Joined)
+            end
+    end,
+    {RetType, Env, lists:usort(FinalW ++ Warns0), lists:usort(FinalS ++ Sites)}.
+
+keyword_get_return(KwType, KeyType, DefaultType) ->
+    case keyword_elem_members(KwType) of
+        {ok, Members} ->
+            Matches = [Val || {tuple, [KT, Val]} <- Members, prisma_type:meet(KT, KeyType) =/= none],
+            case Matches of
+                [] ->
+                    case lists:any(fun({tuple, _}) -> false; (_) -> true end, Members) of
+                        true -> any;
+                        false -> DefaultType
+                    end;
+                _ ->
+                    prisma_type:join(prisma_type:normalize_union(Matches), DefaultType)
+            end;
+        error ->
+            any
+    end.
+
+keyword_fetch_bang(KwType, KeyType, CallerMFA, Line, CalleeMFA) ->
+    case keyword_elem_members(KwType) of
+        {ok, Members} ->
+            Matches = [Val || {tuple, [KT, Val]} <- Members, prisma_type:meet(KT, KeyType) =/= none],
+            AllExactTuples = Members =/= [] andalso
+                lists:all(fun({tuple, [{atom_lit, _}, _]}) -> true; (_) -> false end, Members),
+            case Matches of
+                [] when AllExactTuples ->
+                    Msg = iolist_to_binary(
+                        io_lib:format("Call to Elixir.Keyword:fetch!/2 will fail: key ~p is not present in keyword list", [KeyType])
+                    ),
+                    {fail, #prisma_warning{
+                        kind = discrepancy,
+                        mfa = CallerMFA,
+                        line = Line,
+                        message = Msg,
+                        callee = CalleeMFA,
+                        arg_idx = 2,
+                        actual = KeyType,
+                        expected = KwType
+                    }};
+                [] ->
+                    {ok, any};
+                _ ->
+                    {ok, prisma_type:normalize_union(Matches)}
+            end;
+        error ->
+            {ok, any}
+    end.
+
+map_delete_type({map, Fields}, {atom_lit, K}) ->
+    {map, [F || F <- Fields, element(2, F) =/= {atom_lit, K}]};
+map_delete_type(MapType, _KeyType) ->
+    MapType.
+
+map_get_default_return(KeyType, {map, Fields} = MapType, DefaultType) ->
+    case map_get_return_type(KeyType, MapType) of
+        any ->
+            AllExact = Fields =/= [] andalso lists:all(fun({exact, _, _}) -> true; (_) -> false end, Fields),
+            case AllExact of
+                true -> DefaultType;
+                false -> any
+            end;
+        V ->
+            prisma_type:join(V, DefaultType)
+    end;
+map_get_default_return(KeyType, MapType, DefaultType) ->
+    case map_get_return_type(KeyType, MapType) of
+        any -> any;
+        V -> prisma_type:join(V, DefaultType)
+    end.
+
+check_binary_part_bounds([BinAst, _StartAst, _LenAst], [BinType, {int_lit, Start}, {int_lit, Len}], CallerMFA, Line, CalleeMFA) ->
+    case known_byte_size(BinAst, BinType) of
+        {ok, ByteSize} when Start < 0; Start + Len < 0; Start + Len > ByteSize ->
+            Msg = iolist_to_binary(
+                io_lib:format("Call to ~s:~s/3 will fail with badarg: slice (~B, ~B) exceeds binary size ~B",
+                              [element(1, CalleeMFA), element(2, CalleeMFA), Start, Len, ByteSize])
+            ),
+            {fail, #prisma_warning{
+                kind = discrepancy,
+                mfa = CallerMFA,
+                line = Line,
+                message = Msg,
+                callee = CalleeMFA,
+                arg_idx = 3,
+                actual = {int_lit, Len},
+                expected = {int_range, 0, max(0, ByteSize - Start)}
+            }};
+        _ ->
+            ok
+    end;
+check_binary_part_bounds(_, _, _, _, _) ->
+    ok.
+
+known_byte_size({bin, _, [{bin_element, _, {string, _, S}, default, default}]}, _BinType) ->
+    {ok, length(S)};
+known_byte_size({bin, _, [{bin_element, _, InnerBin, default, [binary]}]}, BinType) ->
+    known_byte_size(InnerBin, BinType);
+known_byte_size(_BinAst, {binary, Bits, 0}) when Bits rem 8 =:= 0 ->
+    {ok, Bits div 8};
+known_byte_size(_, _) ->
+    error.
 
 make_warning(Kind, MFA, Anno, Msg) ->
     #prisma_warning{

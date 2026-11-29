@@ -496,10 +496,16 @@ subtype_map_fields_body(SubFields, SuperFields) ->
         end,
         ReqSuper
     ),
+    ExactDomainOnly = ReqSuper =/= [] andalso
+        length(ReqSuper) =:= length(SuperFields) andalso
+        lists:all(fun({RK, _}) -> is_domain_key_type(RK) end, ReqSuper),
     ValuesCompatible = lists:all(
         fun({_Kind, SubK, SubV}) ->
             MatchingSuper = [SuperV || {SuperK, SuperV} <- AllSuper, consistent_subtype(SubK, SuperK)],
-            lists:all(fun(SuperV) -> consistent_subtype(SubV, SuperV) end, MatchingSuper)
+            case MatchingSuper of
+                [] when ExactDomainOnly, SubK =/= any -> false;
+                _ -> lists:all(fun(SuperV) -> consistent_subtype(SubV, SuperV) end, MatchingSuper)
+            end
         end,
         SubFields
     ),

@@ -188,23 +188,17 @@ translate_pattern({'{}', Meta, Elems}) when is_list(Elems) ->
 translate_pattern({A, B}) ->
     Anno = erl_anno:new(1),
     {tuple, Anno, [translate_pattern(A), translate_pattern(B)]};
-translate_pattern([{'|', Meta, [H, T]}]) ->
-    {cons, meta_anno(Meta), translate_pattern(H), translate_pattern(T)};
 translate_pattern(List) when is_list(List) ->
-    Anno = erl_anno:new(1),
-    lists:foldr(
-        fun(E, Acc) -> {cons, Anno, translate_pattern(E), Acc} end,
-        {nil, Anno},
-        List
-    );
+    translate_pattern_list(List);
 translate_pattern(Int) when is_integer(Int) ->
     {integer, erl_anno:new(1), Int};
 translate_pattern(Float) when is_float(Float) ->
     {float, erl_anno:new(1), Float};
 translate_pattern(Atom) when is_atom(Atom) ->
     {atom, erl_anno:new(1), Atom};
-translate_pattern({'<<>>', Meta, _Segments}) ->
-    {bin, meta_anno(Meta), []};
+translate_pattern({'<<>>', Meta, Segments}) when is_list(Segments) ->
+    Anno = meta_anno(Meta),
+    {bin, Anno, [translate_bin_pat_segment(Anno, S) || S <- Segments]};
 translate_pattern(Bin) when is_binary(Bin) ->
     Anno = erl_anno:new(1),
     {bin, Anno, [{bin_element, Anno, {string, Anno, binary_to_list(Bin)}, default, default}]};
@@ -355,7 +349,12 @@ translate_expr({{'.', _, [Target, Field]}, Meta, []}) when is_atom(Field) ->
         {'__aliases__', _, _} ->
             {call, Anno, {remote, Anno, {atom, Anno, unwrap_atom(Target)}, {atom, Anno, Field}}, []};
         _ ->
-            {call, Anno, {remote, Anno, {atom, Anno, erlang}, {atom, Anno, map_get}}, [{atom, Anno, Field}, translate_expr(Target)]}
+            case proplists:get_bool(no_parens, Meta) of
+                true ->
+                    {call, Anno, {remote, Anno, {atom, Anno, erlang}, {atom, Anno, map_get}}, [{atom, Anno, Field}, translate_expr(Target)]};
+                false ->
+                    {call, Anno, {remote, Anno, translate_expr(Target), {atom, Anno, Field}}, []}
+            end
     end;
 translate_expr({{'.', _, [ModAst, FunAtom]}, Meta, Args}) when is_atom(FunAtom), is_list(Args) ->
     Anno = meta_anno(Meta),
@@ -412,15 +411,8 @@ translate_expr({FunAtom, Meta, Args}) when is_atom(FunAtom), is_list(Args) ->
 translate_expr({A, B}) ->
     Anno = erl_anno:new(1),
     {tuple, Anno, [translate_expr(A), translate_expr(B)]};
-translate_expr([{'|', Meta, [H, T]}]) ->
-    {cons, meta_anno(Meta), translate_expr(H), translate_expr(T)};
 translate_expr(List) when is_list(List) ->
-    Anno = erl_anno:new(1),
-    lists:foldr(
-        fun(E, Acc) -> {cons, Anno, translate_expr(E), Acc} end,
-        {nil, Anno},
-        List
-    );
+    translate_expr_list(List);
 translate_expr(Int) when is_integer(Int) ->
     {integer, erl_anno:new(1), Int};
 translate_expr(Float) when is_float(Float) ->
@@ -435,9 +427,9 @@ translate_expr(_) ->
 
 translate_case_clause({'->', Meta, [[{'when', _, ArgsAndGuard}], Body]})
   when is_list(ArgsAndGuard), length(ArgsAndGuard) >= 2 ->
-    Pat = hd(ArgsAndGuard),
+    Pats = lists:droplast(ArgsAndGuard),
     Guard = lists:last(ArgsAndGuard),
-    {clause, meta_anno(Meta), [translate_pattern(Pat)], [[translate_guard(Guard)]], translate_body(Body)};
+    {clause, meta_anno(Meta), [translate_pattern(P) || P <- Pats], [[translate_guard(Guard)]], translate_body(Body)};
 translate_case_clause({'->', Meta, [[Pat], Body]}) ->
     {clause, meta_anno(Meta), [translate_pattern(Pat)], [], translate_body(Body)};
 translate_case_clause({'->', Meta, [Pats, Body]}) when is_list(Pats) ->
@@ -450,6 +442,17 @@ translate_try_catch_clause(DefaultKind, {'->', Meta, [[KindPat, ValPat], Body]})
     Anno = meta_anno(Meta),
     _ = DefaultKind,
     CatchPat = {tuple, Anno, [translate_pattern(KindPat), translate_pattern(ValPat), {var, Anno, '_'}]},
+    {clause, Anno, [CatchPat], [], translate_body(Body)};
+translate_try_catch_clause(error, {'->', Meta, [[{'in', _, [VarAst, ExModAst]}], Body]}) ->
+    Anno = meta_anno(Meta),
+    MsgField = {map_field_exact, Anno, {atom, Anno, message}, {bin, Anno, []}},
+    StructFields = case ExModAst of
+        [SingleMod] -> [{map_field_exact, Anno, {atom, Anno, '__struct__'}, {atom, Anno, unwrap_atom(SingleMod)}}, MsgField];
+        L when is_list(L) -> [MsgField];
+        _ -> [{map_field_exact, Anno, {atom, Anno, '__struct__'}, {atom, Anno, unwrap_atom(ExModAst)}}, MsgField]
+    end,
+    ExPat = {match, Anno, translate_pattern(VarAst), {map, Anno, StructFields}},
+    CatchPat = {tuple, Anno, [{atom, Anno, error}, ExPat, {var, Anno, '_'}]},
     {clause, Anno, [CatchPat], [], translate_body(Body)};
 translate_try_catch_clause(DefaultKind, {'->', Meta, [[Pat], Body]}) ->
     Anno = meta_anno(Meta),
@@ -482,21 +485,47 @@ translate_cond_clauses([{'->', CMeta, [[CondExpr], Body]} | Rest], Anno) ->
 translate_cond_clauses([_ | Rest], Anno) ->
     translate_cond_clauses(Rest, Anno).
 
-translate_with_clauses([], DoAst, _ElseClauses, Anno) ->
+translate_with_clauses(Clauses, DoAst, [], Anno) ->
+    translate_with_unwrapped(Clauses, DoAst, Anno);
+translate_with_clauses(Clauses, DoAst, ElseClauses, Anno) ->
+    Inner = translate_with_tagged(Clauses, DoAst, Anno),
+    OkClause = {clause, Anno,
+                [{tuple, Anno, [{atom, Anno, '__with_ok__'}, {var, Anno, '_with_ok_val'}]}],
+                [],
+                [{var, Anno, '_with_ok_val'}]},
+    ElseCase = {'case', Anno, {var, Anno, '_with_fail_val'}, [translate_case_clause(C) || C <- ElseClauses]},
+    ErrClause = {clause, Anno,
+                 [{tuple, Anno, [{atom, Anno, '__with_else__'}, {var, Anno, '_with_fail_val'}]}],
+                 [],
+                 [ElseCase]},
+    {'case', Anno, Inner, [OkClause, ErrClause]}.
+
+translate_with_unwrapped([], DoAst, Anno) ->
     body_to_expr(Anno, translate_body(DoAst));
-translate_with_clauses([{'<-', CMeta, [Pat, Rhs]} | Rest], DoAst, ElseClauses, Anno) ->
+translate_with_unwrapped([{'<-', CMeta, [Pat, Rhs]} | Rest], DoAst, Anno) ->
     CAnno = meta_anno(CMeta),
-    RestExpr = translate_with_clauses(Rest, DoAst, ElseClauses, Anno),
-    FailClauses = case ElseClauses of
-        [] -> [{clause, CAnno, [{var, CAnno, '_with_fail'}], [], [{var, CAnno, '_with_fail'}]}];
-        _ -> [translate_case_clause(C) || C <- ElseClauses]
-    end,
+    RestExpr = translate_with_unwrapped(Rest, DoAst, Anno),
+    FailClause = {clause, CAnno, [{var, CAnno, '_with_fail'}], [], [{var, CAnno, '_with_fail'}]},
     {'case', CAnno, translate_expr(Rhs), [
-        {clause, CAnno, [translate_pattern(Pat)], [], [RestExpr]}
-        | FailClauses
+        {clause, CAnno, [translate_pattern(Pat)], [], [RestExpr]},
+        FailClause
     ]};
-translate_with_clauses([Other | Rest], DoAst, ElseClauses, Anno) ->
-    {'block', Anno, [translate_expr(Other), translate_with_clauses(Rest, DoAst, ElseClauses, Anno)]}.
+translate_with_unwrapped([Other | Rest], DoAst, Anno) ->
+    {'block', Anno, [translate_expr(Other), translate_with_unwrapped(Rest, DoAst, Anno)]}.
+
+translate_with_tagged([], DoAst, Anno) ->
+    {tuple, Anno, [{atom, Anno, '__with_ok__'}, body_to_expr(Anno, translate_body(DoAst))]};
+translate_with_tagged([{'<-', CMeta, [Pat, Rhs]} | Rest], DoAst, Anno) ->
+    CAnno = meta_anno(CMeta),
+    RestExpr = translate_with_tagged(Rest, DoAst, Anno),
+    FailTuple = {tuple, CAnno, [{atom, CAnno, '__with_else__'}, {var, CAnno, '_with_fail'}]},
+    FailClause = {clause, CAnno, [{var, CAnno, '_with_fail'}], [], [FailTuple]},
+    {'case', CAnno, translate_expr(Rhs), [
+        {clause, CAnno, [translate_pattern(Pat)], [], [RestExpr]},
+        FailClause
+    ]};
+translate_with_tagged([Other | Rest], DoAst, Anno) ->
+    {'block', Anno, [translate_expr(Other), translate_with_tagged(Rest, DoAst, Anno)]}.
 
 translate_for(Anno, QualArgs, Opts) ->
     Qualifiers = [translate_for_qualifier(Q) || Q <- QualArgs],
@@ -563,9 +592,48 @@ collect_pat_vars(_) ->
 
 translate_bin_segment(_DefaultAnno, {'::', Meta, [Expr, Spec]}) ->
     Anno = meta_anno(Meta),
-    {bin_element, Anno, translate_expr(Expr), extract_bin_size(Spec), default};
+    {bin_element, Anno, translate_expr(Expr), extract_bin_size(Spec), extract_bin_tsl(Spec)};
 translate_bin_segment(Anno, Expr) ->
     {bin_element, Anno, translate_expr(Expr), default, default}.
+
+translate_bin_pat_segment(_DefaultAnno, {'::', Meta, [Expr, Spec]}) ->
+    Anno = meta_anno(Meta),
+    {bin_element, Anno, translate_pattern(Expr), extract_bin_size(Spec), extract_bin_tsl(Spec)};
+translate_bin_pat_segment(Anno, Expr) ->
+    {bin_element, Anno, translate_pattern(Expr), default, default}.
+
+extract_bin_tsl({'-', _, [L, R]}) ->
+    merge_tsl(extract_bin_tsl(L), extract_bin_tsl(R));
+extract_bin_tsl({TypeAtom, _, Ctx})
+  when is_atom(Ctx),
+       (TypeAtom =:= binary orelse TypeAtom =:= bytes orelse
+        TypeAtom =:= bitstring orelse TypeAtom =:= bits orelse
+        TypeAtom =:= integer orelse TypeAtom =:= float orelse
+        TypeAtom =:= utf8 orelse TypeAtom =:= utf16 orelse TypeAtom =:= utf32 orelse
+        TypeAtom =:= signed orelse TypeAtom =:= unsigned) ->
+    [TypeAtom];
+extract_bin_tsl(_) ->
+    default.
+
+merge_tsl(default, R) -> R;
+merge_tsl(L, default) -> L;
+merge_tsl(L, R) -> L ++ R.
+
+translate_pattern_list([]) ->
+    {nil, erl_anno:new(1)};
+translate_pattern_list([{'|', Meta, [H, T]}]) ->
+    {cons, meta_anno(Meta), translate_pattern(H), translate_pattern(T)};
+translate_pattern_list([H | T]) ->
+    Anno = erl_anno:new(1),
+    {cons, Anno, translate_pattern(H), translate_pattern_list(T)}.
+
+translate_expr_list([]) ->
+    {nil, erl_anno:new(1)};
+translate_expr_list([{'|', Meta, [H, T]}]) ->
+    {cons, meta_anno(Meta), translate_expr(H), translate_expr(T)};
+translate_expr_list([H | T]) ->
+    Anno = erl_anno:new(1),
+    {cons, Anno, translate_expr(H), translate_expr_list(T)}.
 
 extract_bin_size({'-', _, [L, R]}) ->
     case extract_bin_size(L) of

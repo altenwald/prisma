@@ -540,3 +540,95 @@ corrupted_otp_or_elixir_pplt_errors_or_rebuilds_test() ->
     }),
     ?assert(lists:member(yecc, prisma_pplt:modules(Rebuilt))),
     os:cmd("rm -rf " ++ TmpProj ++ " " ++ TmpCache).
+
+spec_only_dependency_rebuild_invalidates_warm_pplt_test() ->
+    TmpProj = "/tmp/prisma_dev/tmp_spec_only_rebuild",
+    TmpCache = "/tmp/prisma_dev/tmp_spec_only_cache",
+    os:cmd("rm -rf " ++ TmpProj ++ " " ++ TmpCache),
+    ok = filelib:ensure_dir(filename:join([TmpProj, "_build", "test", "lib", "sample_spec_dep", "ebin", "dummy"])),
+    ok = filelib:ensure_dir(filename:join(TmpCache, "dummy")),
+    ok = file:write_file(filename:join(TmpProj, "mix.lock"),
+        <<"%{\n  \"sample_spec_dep\": {:hex, :sample_spec_dep, \"1.0.0\", \"csum\", [:mix], [], \"hexpm\", \"csum\"}\n}\n">>),
+    Ebin = filename:join([TmpProj, "_build", "test", "lib", "sample_spec_dep", "ebin"]),
+    BuildDep = fun(SpecStr) ->
+        Forms = [
+            {attribute, 1, file, {"sample_spec_dep_mod.erl", 1}},
+            {attribute, 1, module, sample_spec_dep_mod},
+            {attribute, 2, export, [{val, 1}]},
+            {attribute, 3, spec, {{val, 1}, [{type, 3, 'fun', [{type, 3, product, [{type, 3, SpecStr, []}]}, {type, 3, SpecStr, []}]}]}},
+            {function, 4, val, 1, [{clause, 4, [{var, 4, 'X'}], [], [{var, 4, 'X'}]}]}
+        ],
+        {ok, sample_spec_dep_mod, Bin} = compile:forms(Forms, [debug_info]),
+        ok = file:write_file(filename:join(Ebin, "sample_spec_dep_mod.beam"), Bin),
+        {ok, {sample_spec_dep_mod, Md5}} = beam_lib:md5(Bin),
+        Md5
+    end,
+    Md5_1 = BuildDep(integer),
+    ClientForms = [
+        {attribute, 1, file, {"sample_spec_client.erl", 1}},
+        {attribute, 1, module, sample_spec_client},
+        {attribute, 2, export, [{run, 0}]},
+        {attribute, 3, spec, {{run, 0}, [{type, 3, 'fun', [{type, 3, product, []}, {type, 3, integer, []}]}]}},
+        {function, 4, run, 0, [{clause, 4, [], [], [{call, 4, {remote, 4, {atom, 4, sample_spec_dep_mod}, {atom, 4, val}}, [{integer, 4, 7}]}]}]}
+    ],
+    {ok, sample_spec_client, ClientBin} = compile:forms(ClientForms, [debug_info]),
+    Opts = #{mode => hybrid, oxbow => false, project_root => TmpProj, env => "test", cache_dir => TmpCache, elixir => false},
+    {ok, []} = prisma:analyze_beams([ClientBin], Opts),
+    %% Rebuild dep with identical bytecode MD5 but changed -spec
+    Md5_2 = BuildDep(atom),
+    ?assertEqual(Md5_1, Md5_2),
+    {ok, Warnings} = prisma:analyze_beams([ClientBin], Opts),
+    ?assert(lists:any(fun(#prisma_warning{kind = K}) -> K =:= gradual_mismatch orelse K =:= discrepancy end, Warnings)),
+    os:cmd("rm -rf " ++ TmpProj ++ " " ++ TmpCache).
+
+unknown_otp_app_errors_in_analyze_beams_test() ->
+    TmpProj = "/tmp/prisma_dev/tmp_unknown_otp_proj",
+    TmpCache = "/tmp/prisma_dev/tmp_unknown_otp_cache",
+    os:cmd("rm -rf " ++ TmpProj ++ " " ++ TmpCache),
+    ok = filelib:ensure_dir(filename:join(TmpProj, "dummy")),
+    ok = filelib:ensure_dir(filename:join(TmpCache, "dummy")),
+    Forms = [
+        {attribute, 1, file, {"unknown_otp_caller.erl", 1}},
+        {attribute, 1, module, unknown_otp_caller},
+        {attribute, 2, export, [{run, 0}]},
+        {function, 3, run, 0, [{clause, 3, [], [], [{integer, 3, 1}]}]}
+    ],
+    {ok, unknown_otp_caller, Bin} = compile:forms(Forms, [debug_info]),
+    ?assertMatch({error, {unknown_applications, [absent_example_app]}},
+                 prisma:analyze_beams([Bin], #{
+                     project_root => TmpProj,
+                     cache_dir => TmpCache,
+                     elixir => false,
+                     otp_apps => [stdlib, absent_example_app]
+                 })),
+    os:cmd("rm -rf " ++ TmpProj ++ " " ++ TmpCache).
+
+mix_local_path_dep_discovered_test() ->
+    TmpProj = "/tmp/prisma_dev/tmp_path_dep_proj",
+    TmpCache = "/tmp/prisma_dev/tmp_path_dep_cache",
+    os:cmd("rm -rf " ++ TmpProj ++ " " ++ TmpCache),
+    ok = filelib:ensure_dir(filename:join([TmpProj, "_build", "dev", "lib", "local_path_dep", "ebin", "dummy"])),
+    ok = filelib:ensure_dir(filename:join([TmpProj, "_build", "dev", "lib", "my_root_app", "ebin", "dummy"])),
+    ok = filelib:ensure_dir(filename:join(TmpCache, "dummy")),
+    ok = file:write_file(filename:join(TmpProj, "mix.exs"),
+        <<"defmodule MyRootApp.MixProject do\n  def project, do: [app: :my_root_app, version: \"0.1.0\"]\nend\n">>),
+    DepForms = [
+        {attribute, 1, file, {"local_path_dep_mod.erl", 1}},
+        {attribute, 1, module, local_path_dep_mod},
+        {attribute, 2, export, [{takes_int, 1}]},
+        {attribute, 3, spec, {{takes_int, 1}, [{type, 3, 'fun', [{type, 3, product, [{type, 3, integer, []}]}, {type, 3, integer, []}]}]}},
+        {function, 4, takes_int, 1, [{clause, 4, [{var, 4, 'X'}], [], [{var, 4, 'X'}]}]}
+    ],
+    {ok, local_path_dep_mod, DepBin} = compile:forms(DepForms, [debug_info]),
+    ok = file:write_file(filename:join([TmpProj, "_build", "dev", "lib", "local_path_dep", "ebin", "local_path_dep_mod.beam"]), DepBin),
+    AppForms = [
+        {attribute, 1, file, {"my_root_caller.erl", 1}},
+        {attribute, 1, module, my_root_caller},
+        {attribute, 2, export, [{bad, 0}]},
+        {function, 3, bad, 0, [{clause, 3, [], [], [{call, 3, {remote, 3, {atom, 3, local_path_dep_mod}, {atom, 3, takes_int}}, [{atom, 3, not_int}]}]}]}
+    ],
+    {ok, my_root_caller, AppBin} = compile:forms(AppForms, [debug_info]),
+    ok = file:write_file(filename:join([TmpProj, "_build", "dev", "lib", "my_root_app", "ebin", "my_root_caller.beam"]), AppBin),
+    {ok, Warnings} = prisma:analyze_project(TmpProj, #{env => "dev", cache_dir => TmpCache, elixir => false, oxbow => false}),
+    ?assert(lists:any(fun(#prisma_warning{kind = discrepancy, mfa = {my_root_caller, bad, 0}}) -> true; (_) -> false end, Warnings)),
+    os:cmd("rm -rf " ++ TmpProj ++ " " ++ TmpCache).
