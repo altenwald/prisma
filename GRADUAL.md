@@ -84,7 +84,7 @@ Prisma, fixed, each with a test** (`test/prisma_otp_specs_tests.erl`, the repros
 | `meet` of two binary types kept the weaker unit | after `byte_size(Bin)` | (fixed earlier, see `DISCREPANCIES.md`) |
 
 What remains of the 87 is read as **true by contract** (the spec says less than the code: a call that passes `undefined | binary()` where `binary()` is asked, `lists:last/1` of a possibly empty list,
-`unicode:characters_to_binary/1` passed on without looking at `{error, ...}`), with one known false positive of another kind: `os:list_env_vars/0` does not exist in OTP 29 and `rabbit_env` calls it guarded by
+`unicode:characters_to_binary/1` passed on without looking at `{error, ...}`), with one known false positive of another kind: `os:list_env_vars()` does not exist in OTP 29 and `rabbit_env` calls it guarded by
 `erlang:function_exported(os, list_env_vars, 0)`; Prisma does not see the guard. The 9 `rabbit_misc:amqp_error/4` calls with `none` are the wrong spec already described in `DISCREPANCIES.md`.
 `rand:uniform/1` with a `non_neg_integer()` (7 calls) is reported on purpose: `N - 1` with `N :: pos_integer()` is `non_neg_integer()` and tolerating it would hide the README example.
 Not every one of the 87 was read: the ones read are those above.
