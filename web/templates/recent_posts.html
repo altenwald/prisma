@@ -5,8 +5,8 @@
           <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-50 border border-blue-200 text-blue-700 text-xs font-semibold">
             <span>📊 Engineering Blog &amp; Case Studies</span>
           </div>
-          <h2 class="text-3xl sm:text-4xl font-extrabold text-slate-900 tracking-tight">Latest Audits &amp; Benchmarks</h2>
-          <p class="text-base text-slate-600">Deep-dive analyses of real-world Erlang &amp; Elixir libraries audited with Prisma vs. Dialyzer.</p>
+          <h2 class="text-3xl sm:text-4xl font-extrabold text-slate-900 tracking-tight">Latest Case Studies &amp; Audits</h2>
+          <p class="text-base text-slate-600">Deep-dive analyses of real-world Erlang &amp; Elixir libraries verified with Prisma.</p>
         </div>
         <a href="/blog/" class="inline-flex items-center gap-1.5 text-sm font-bold text-blue-600 hover:text-blue-700 whitespace-nowrap group">
           <span>View all articles</span>
@@ -16,6 +16,7 @@
 
       <div class="grid grid-cols-1 gap-6">
         {% for post in posts %}
+        {% if post.category == "Case Studies" %}
         <a href="/blog/{{ post.id }}/" class="clean-card p-6 sm:p-8 block group">
           <div class="flex flex-wrap items-center gap-2.5 text-xs mb-3">
             <span class="px-2.5 py-0.5 rounded-full font-semibold bg-blue-50 text-blue-700 border border-blue-200/80">{{ post.category }}</span>
@@ -44,6 +45,7 @@
             <svg class="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M14 5l7 7m0 0l-7 7m7-7H3"/></svg>
           </div>
         </a>
+        {% endif %}
         {% endfor %}
       </div>
     </section>
