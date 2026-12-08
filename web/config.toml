@@ -1,6 +1,6 @@
 [blog]
-title = "Prisma — Fast, Modular Type & Spec Analyzer for Erlang & Elixir"
-description = "Fast, modular static type analyzer with .pplt tables for Erlang & Elixir. Up to 6.3x faster than Dialyzer, 20.8x less CPU, and zero false positives."
+title = "Prisma — Static Type & Contract Verifier for Erlang, Mixed BEAM Projects & AI"
+description = "Sub-second compiler companion and static contract verifier with modular .pplt tables for Erlang, mixed Erlang/Elixir codebases, CI pipelines, and AI coding agents."
 url = "https://prisma.altenwald.com/"
 version = "0.2.12"
 output_dir = "site"
