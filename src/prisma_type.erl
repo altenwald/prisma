@@ -75,6 +75,7 @@
     | {local_type, atom(), [stype()]}
     | {remote_type, module(), atom(), [stype()]}
     | {opaque, module(), atom(), [stype()], stype()}
+    | {nominal, module(), atom(), [stype()], stype()}
     | {recursive_ref, type_key(), [stype()]}.
 
 -type type_lookup_fun() :: fun((type_key()) -> {ok, #type_decl{}} | error).
@@ -303,6 +304,10 @@ meet(Same, Same) -> Same;
 meet({opaque, Mod, Name, Args, _} = Opaque, {opaque, Mod, Name, Args, _}) -> Opaque;
 meet({opaque, _, _, _, Body}, T) -> meet(Body, T);
 meet(T, {opaque, _, _, _, Body}) -> meet(T, Body);
+meet({nominal, Mod, Name, Args, _} = Nom, {nominal, Mod, Name, Args, _}) -> Nom;
+meet({nominal, _, _, _, _}, {nominal, _, _, _, _}) -> none;
+meet({nominal, _, _, _, Body}, T) -> meet(Body, T);
+meet(T, {nominal, _, _, _, Body}) -> meet(T, Body);
 meet({union, Members} = T1, T2) ->
     case too_many_pairs(Members, T2) of
         true -> smaller(T1, T2);
@@ -452,6 +457,15 @@ subtype_non_numeric({fun_type, A1, R1}, {fun_type, A2, R2}) when length(A1) =:= 
 subtype_non_numeric({opaque, Mod, Name, Args1, _}, {opaque, Mod, Name, Args2, _})
   when length(Args1) =:= length(Args2) ->
     lists:all(fun({A, B}) -> consistent_subtype(A, B) end, lists:zip(Args1, Args2));
+subtype_non_numeric({nominal, Mod, Name, Args1, _}, {nominal, Mod, Name, Args2, _})
+  when length(Args1) =:= length(Args2) ->
+    lists:all(fun({A, B}) -> consistent_subtype(A, B) end, lists:zip(Args1, Args2));
+subtype_non_numeric({nominal, _, _, _, _}, {nominal, _, _, _, _}) ->
+    false;
+subtype_non_numeric({nominal, _, _, _, Body}, Super) ->
+    consistent_subtype(Body, Super);
+subtype_non_numeric(Sub, {nominal, _, _, _, Body}) ->
+    consistent_subtype(Sub, Body);
 subtype_non_numeric(_, _) ->
     false.
 
@@ -860,6 +874,8 @@ substitute({remote_type, Mod, Name, Args}, Env) ->
     {remote_type, Mod, Name, [substitute(A, Env) || A <- Args]};
 substitute({opaque, Mod, Name, Args, Body}, Env) ->
     {opaque, Mod, Name, [substitute(A, Env) || A <- Args], substitute(Body, Env)};
+substitute({nominal, Mod, Name, Args, Body}, Env) ->
+    {nominal, Mod, Name, [substitute(A, Env) || A <- Args], substitute(Body, Env)};
 substitute({recursive_ref, Key, Args}, Env) ->
     {recursive_ref, Key, [substitute(A, Env) || A <- Args]};
 substitute(Other, _Env) ->
@@ -947,6 +963,8 @@ expand_remote(CallerMod, TargetMod, Name, Args, LookupFun, Visited) ->
                             case expand(CallerMod, TargetMod, Instantiated, LookupFun, NextVisited) of
                                 {ok, ExpBody} when Kind =:= opaque, CallerMod =/= TargetMod ->
                                     {ok, {opaque, TargetMod, Name, ExpArgs, ExpBody}};
+                                {ok, ExpBody} when Kind =:= nominal ->
+                                    {ok, {nominal, TargetMod, Name, ExpArgs, ExpBody}};
                                 {ok, ExpBody} ->
                                     {ok, ExpBody};
                                 Error ->
@@ -1342,6 +1360,8 @@ format_type({local_type, Name, Args}, Lang) ->
     ArgsStr = string:join([format_type(A, Lang) || A <- Args], ", "),
     [atom_to_list(Name), "(", ArgsStr, ")"];
 format_type({opaque, Mod, Name, Args, _Body}, Lang) ->
+    format_remote_type(Mod, Name, Args, Lang);
+format_type({nominal, Mod, Name, Args, _Body}, Lang) ->
     format_remote_type(Mod, Name, Args, Lang);
 format_type({recursive_ref, {Mod, Name, _Arity}, Args}, Lang) ->
     format_remote_type(Mod, Name, Args, Lang);

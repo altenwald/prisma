@@ -276,6 +276,8 @@ bind_pattern({match, _, P1, P2}, Expected, Env0) ->
                 {T2, Env2} -> bind_pattern(P1, T2, Env2)
             end
     end;
+bind_pattern(Pat, {nominal, _, _, _, Body}, Env) ->
+    bind_pattern(Pat, Body, Env);
 bind_pattern({integer, _, I}, Expected, Env) ->
     {prisma_type:meet({int_lit, I}, Expected), Env};
 bind_pattern({char, _, C}, Expected, Env) ->
@@ -1942,6 +1944,7 @@ has_unknown({var, _}) -> true;
 has_unknown({local_type, _, _}) -> true;
 has_unknown({remote_type, _, _, _}) -> true;
 has_unknown({opaque, _, _, _, _}) -> true;
+has_unknown({nominal, _, _, _, Body}) -> has_unknown(Body);
 has_unknown({recursive_ref, _, _}) -> true;
 has_unknown({union, Ms}) -> lists:any(fun has_unknown/1, Ms);
 has_unknown({tuple, Es}) -> lists:any(fun has_unknown/1, Es);
@@ -2481,6 +2484,8 @@ erase_unresolved({local_type, _, _}) -> any;
 erase_unresolved({remote_type, _, _, _}) -> any;
 erase_unresolved({opaque, Mod, Name, Args, Body}) ->
     {opaque, Mod, Name, [erase_unresolved(A) || A <- Args], erase_unresolved(Body)};
+erase_unresolved({nominal, Mod, Name, Args, Body}) ->
+    {nominal, Mod, Name, [erase_unresolved(A) || A <- Args], erase_unresolved(Body)};
 erase_unresolved({recursive_ref, _, _}) -> any;
 erase_unresolved({var, _}) -> any;
 erase_unresolved({union, Members}) -> prisma_type:normalize_union([erase_unresolved(M) || M <- Members]);

@@ -446,3 +446,69 @@ meet_preserves_matching_opaque_test() ->
     Opaque = {opaque, other_mod, state, [], {map, [{exact, {atom_lit, id}, integer}]}},
     ?assertEqual(Opaque, prisma_type:meet(Opaque, Opaque)),
     ?assertEqual(Opaque, prisma_type:meet(any, Opaque)).
+
+nominal_type_identity_and_transparency_test() ->
+    Celsius = {nominal, temp, celsius, [], float},
+    Fahrenheit = {nominal, temp, fahrenheit, [], float},
+    ?assert(prisma_type:consistent_subtype(Celsius, Celsius)),
+    ?assertNot(prisma_type:consistent_subtype(Celsius, Fahrenheit)),
+    ?assert(prisma_type:consistent_subtype(Celsius, float)),
+    ?assert(prisma_type:consistent_subtype(float, Celsius)),
+    ?assertEqual(Celsius, prisma_type:meet(Celsius, Celsius)),
+    ?assertEqual(none, prisma_type:meet(Celsius, Fahrenheit)),
+    ?assertEqual(float, prisma_type:meet(Celsius, number)).
+
+nominal_type_compiled_module_test() ->
+    Src = <<
+        "-module(nom_sample).\n"
+        "-export([make_c/1, make_f/1, add_c/2, unpack_pair/1, bad_swap/1, bad_ret/1]).\n"
+        "-nominal celsius() :: float().\n"
+        "-nominal fahrenheit() :: float().\n"
+        "-nominal pair() :: {integer(), integer()}.\n"
+        "-spec make_c(float()) -> celsius().\n"
+        "make_c(X) -> X.\n"
+        "-spec make_f(float()) -> fahrenheit().\n"
+        "make_f(X) -> X.\n"
+        "-spec add_c(celsius(), float()) -> float().\n"
+        "add_c(C, Delta) -> C + Delta.\n"
+        "-spec unpack_pair(pair()) -> integer().\n"
+        "unpack_pair({A, B}) -> A + B.\n"
+        "-spec bad_swap(fahrenheit()) -> float().\n"
+        "bad_swap(F) -> add_c(F, 1.0).\n"
+        "-spec bad_ret(celsius()) -> fahrenheit().\n"
+        "bad_ret(C) -> C.\n"
+    >>,
+    TmpDir = "/tmp/prisma_dev/tmp_nominal_test",
+    ok = filelib:ensure_dir(filename:join(TmpDir, "x")),
+    ErlFile = filename:join(TmpDir, "nom_sample.erl"),
+    ok = file:write_file(ErlFile, Src),
+    case compile:file(ErlFile, [debug_info, binary, {outdir, TmpDir}]) of
+        {ok, nom_sample, Beam} ->
+            {ok, Warnings} = prisma:analyze_beams([Beam], #{mode => hybrid, oxbow => false}),
+            %% make_c, make_f, add_c, unpack_pair must be clean (structural transparency)
+            ?assertNot(lists:any(
+                fun(#prisma_warning{mfa = {nom_sample, F, _}}) ->
+                    lists:member(F, [make_c, make_f, add_c, unpack_pair])
+                end,
+                Warnings
+            )),
+            %% bad_swap and bad_ret must report nominal_violation / discrepancy
+            ?assert(lists:any(
+                fun(#prisma_warning{kind = K, mfa = {nom_sample, bad_swap, 1}}) ->
+                    K =:= discrepancy orelse K =:= nominal_violation;
+                   (_) -> false
+                end,
+                Warnings
+            )),
+            ?assert(lists:any(
+                fun(#prisma_warning{kind = K, mfa = {nom_sample, bad_ret, 1}}) ->
+                    K =:= nominal_violation;
+                   (_) -> false
+                end,
+                Warnings
+            ));
+        _ ->
+            %% Older OTP without -nominal support
+            ok
+    end,
+    os:cmd("rm -rf " ++ TmpDir).

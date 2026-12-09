@@ -177,7 +177,7 @@ specs_and_types_in(Mod, Forms) ->
            ({attribute, _, spec, {{M, F, A}, Clauses}}, {SAcc, TAcc}) ->
                 {SAcc#{{M, F, A} => [prisma_type:from_abstract(C) || C <- Clauses]}, TAcc};
            ({attribute, _, Kind, {TName, BodyAst, Params}}, {SAcc, TAcc})
-             when (Kind =:= type orelse Kind =:= opaque), is_list(Params) ->
+             when (Kind =:= type orelse Kind =:= opaque orelse Kind =:= nominal), is_list(Params) ->
                 Arity = length(Params),
                 Key = {Mod, TName, Arity},
                 Decl = #type_decl{

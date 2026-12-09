@@ -412,6 +412,7 @@ check_gradual_args(CallerMFA, Line, {CM, CF, CA}, ZipArgs) ->
 
 classify_gradual_failure({opaque, _, _, _, _}, _) -> opacity_violation;
 classify_gradual_failure(_, {opaque, _, _, _, _}) -> opacity_violation;
+classify_gradual_failure({nominal, _, _, _, _}, {nominal, _, _, _, _}) -> nominal_violation;
 classify_gradual_failure(_, _) -> gradual_mismatch.
 
 %% The argument types a call may use: one vector per clause of an overloaded -spec (or the inferred ones when there is no
@@ -673,6 +674,7 @@ format_human(#prisma_warning{
         oxbow_code -> "\e[1;33m";        %% bold yellow
         gradual_mismatch -> "\e[1;35m";  %% bold magenta
         opacity_violation -> "\e[1;31m"; %% bold red
+        nominal_violation -> "\e[1;31m"; %% bold red
         handled_undef -> "\e[2m";        %% dim: the code handles it
         _ -> "\e[1;31m"
     end,
