@@ -1,7 +1,7 @@
 {application, prisma, [
     {description, "Hybrid Success & Gradual Type Analyzer with Modular PPLTs for Erlang and Elixir"},
     {pkg_name, "prisma"},
-    {vsn, "0.2.12"},
+    {vsn, "0.2.13"},
     {registered, []},
     {applications, [
         kernel,
@@ -27,7 +27,7 @@
         "rebar.lock",
         "mix.exs",
         "README.md",
-        "DISCREPANCIES.md", "GRADUAL.md",
+        "DISCREPANCIES.md", "GRADUAL.md", "TYPESYSTEM.md",
         "LICENSE"
     ]}
 ]}.
