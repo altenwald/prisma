@@ -414,15 +414,18 @@ pattern_variables(_) -> [].
 
 bind_map_pat_fields([], Expected, Env, Acc) ->
     %% the keys of the pattern are not all the keys: with nothing known of the scrutinee it is a map, not a map with only those;
-    %% if it matches a struct tag (`__struct__'), preserve that tag so struct updates retain their identity.
+    %% if it matches a struct tag (`__struct__'), preserve that tag so struct updates retain their identity while keeping the map open.
     Type = case unresolved(Expected) of
         true ->
             case [F || {exact, {atom_lit, '__struct__'}, {atom_lit, _}} = F <- Acc] of
-                [_ | _] -> {map, lists:usort([F || {exact, {atom_lit, _}, V} = F <- Acc, V =/= any])};
+                [_ | _] -> {map, lists:usort([{assoc, any, any} | [F || {exact, {atom_lit, _}, V} = F <- Acc, V =/= any]])};
                 [] -> any_map
             end;
         false ->
-            prisma_type:meet({map, lists:usort(Acc)}, Expected)
+            case Expected of
+                any_map -> {map, lists:usort([{assoc, any, any} | Acc])};
+                _ -> prisma_type:meet({map, lists:usort(Acc)}, Expected)
+            end
     end,
     {Type, Env};
 bind_map_pat_fields([{map_field_exact, _, KAst, VP} | Rest], Expected, Env0, Acc) ->
@@ -456,6 +459,20 @@ extract_list_elem(T) ->
         true -> any;
         false -> none
     end.
+
+extract_comprehension_elem(SrcType, false) ->
+    extract_list_elem(SrcType);
+extract_comprehension_elem({map, Fields}, true) ->
+    case lists:member({exact, {atom_lit, '__struct__'}, {atom_lit, 'Elixir.Range'}}, Fields) of
+        true -> integer;
+        false -> any
+    end;
+extract_comprehension_elem(any_map, true) ->
+    any;
+extract_comprehension_elem({union, Members}, true) ->
+    prisma_type:normalize_union([extract_comprehension_elem(M, true) || M <- Members]);
+extract_comprehension_elem(SrcType, true) ->
+    extract_list_elem(SrcType).
 
 %% The type of Tail in [H | Tail] when the whole cell has the given type. An unknown cell has an unknown tail (it may
 %% be any term), and a maybe-improper list has either another cell, [] or its improper tail.
@@ -645,6 +662,10 @@ apply_guard_test_refining({op, _, Op, {var, _, V}, {atom, _, A}}, Env, _Contract
 apply_guard_test_refining({op, _, Op, {atom, _, A}, {var, _, V}}, Env, _Contracts)
   when Op =:= '=/='; Op =:= '/=' ->
     refine_neq_atom(V, A, Env);
+apply_guard_test_refining({op, _, 'not', {op, Anno, '==', A, B}}, Env, Contracts) ->
+    apply_guard_test_refining({op, Anno, '/=', A, B}, Env, Contracts);
+apply_guard_test_refining({op, _, 'not', {op, Anno, '=:=', A, B}}, Env, Contracts) ->
+    apply_guard_test_refining({op, Anno, '=/=', A, B}, Env, Contracts);
 apply_guard_test_refining({atom, _, false}, _Env, _Contracts) ->
     unreachable;
 apply_guard_test_refining(_, Env, _Contracts) ->
@@ -718,6 +739,11 @@ apply_guard_bif(is_function, [{var, _, V}, _Arity], Env, _Contracts) ->
     refine_var(V, any_fun, Env);
 apply_guard_bif(element, [{integer, _, Pos}, {var, _, V}], Env, _Contracts) when Pos >= 1 ->
     refine_var(V, any_tuple, Env);
+apply_guard_bif('not', [Inner], Env, Contracts) ->
+    apply_guard_test_refining({op, 0, 'not', Inner}, Env, Contracts);
+apply_guard_bif(Op, [A, B], Env, Contracts)
+  when Op =:= '=='; Op =:= '=:='; Op =:= '/='; Op =:= '=/='; Op =:= '>'; Op =:= '>='; Op =:= '<'; Op =:= '=<' ->
+    apply_guard_test_refining({op, 0, Op, A, B}, Env, Contracts);
 apply_guard_bif(_, _, Env, _Contracts) ->
     {ok, Env}.
 
@@ -1239,14 +1265,18 @@ infer_comprehension(Mod, MFA, Template, Qualifiers, Env0, Contracts, Warns0, Sit
     {Env, IsNonEmpty, Warns1, Sites1} = lists:foldl(
         fun({Gen, GAnno, Pat, Source}, {E, NE, W, S}) when Gen =:= generate; Gen =:= generate_strict ->
                 {SrcType, _, W1, S1} = infer_expr(Mod, MFA, Source, E, Contracts, W, S),
-                W2 = case SrcType =/= none andalso prisma_type:meet(SrcType, {list, any}) =:= none of
-                    true ->
+                IsElixir = lists:prefix("Elixir.", atom_to_list(Mod)),
+                ValidGen = SrcType =:= none orelse
+                    prisma_type:meet(SrcType, {list, any}) =/= none orelse
+                    (IsElixir andalso prisma_type:meet(SrcType, any_map) =/= none),
+                W2 = case ValidGen of
+                    false ->
                         Msg = iolist_to_binary(io_lib:format("List comprehension generator requires a list, got ~p", [SrcType])),
                         [make_warning(discrepancy, MFA, GAnno, Msg) | W1];
-                    false ->
+                    true ->
                         W1
                 end,
-                ElemExpected = case extract_list_elem(SrcType) of
+                ElemExpected = case extract_comprehension_elem(SrcType, IsElixir) of
                     none -> any;
                     ET -> ET
                 end,
@@ -1901,8 +1931,25 @@ closed_pattern({match, _, L, R}, Env) ->
 closed_pattern({op, _, '-', {integer, _, _}}, _Env) -> true;
 closed_pattern(_, _Env) -> false.
 
+subtract_covered({tuple, TElems}, {tuple, PElems}) when length(TElems) =:= length(PElems) ->
+    NonAny = [I || {I, P} <- lists:enumerate(PElems), P =/= any],
+    case NonAny of
+        [Idx] ->
+            PElem = lists:nth(Idx, PElems),
+            TElem = lists:nth(Idx, TElems),
+            case subtract_covered(TElem, PElem) of
+                none -> none;
+                NewTElem ->
+                    {tuple, [case I of Idx -> NewTElem; _ -> T end || {I, T} <- lists:enumerate(TElems)]}
+            end;
+        _ ->
+            case covers({tuple, PElems}, {tuple, TElems}) of
+                true -> none;
+                false -> {tuple, TElems}
+            end
+    end;
 subtract_covered({union, Members}, PatType) ->
-    prisma_type:normalize_union([M || M <- Members, not covers(PatType, M)]);
+    prisma_type:normalize_union([subtract_covered(M, PatType) || M <- Members]);
 subtract_covered(Remaining, PatType) ->
     case covers(PatType, Remaining) of
         true -> none;

@@ -676,6 +676,28 @@ meet_non_numeric(any_fun, {fun_type, _, _} = F) -> F;
 meet_non_numeric({fun_type, _, _} = F, any_fun) -> F;
 meet_non_numeric(any_fun, {fun_any_args, _} = F) -> F;
 meet_non_numeric({fun_any_args, _} = F, any_fun) -> F;
+meet_non_numeric({fun_type, A1, R1}, {fun_any_args, R2}) ->
+    RetMeet = case {R1, R2} of
+        {none, _} -> none;
+        {_, none} -> none;
+        _ -> meet(R1, R2)
+    end,
+    case RetMeet =:= none andalso R1 =/= none andalso R2 =/= none of
+        true -> none;
+        false -> {fun_type, A1, RetMeet}
+    end;
+meet_non_numeric({fun_any_args, R2}, {fun_type, A1, R1}) ->
+    meet_non_numeric({fun_type, A1, R1}, {fun_any_args, R2});
+meet_non_numeric({fun_any_args, R1}, {fun_any_args, R2}) ->
+    RetMeet = case {R1, R2} of
+        {none, _} -> none;
+        {_, none} -> none;
+        _ -> meet(R1, R2)
+    end,
+    case RetMeet =:= none andalso R1 =/= none andalso R2 =/= none of
+        true -> none;
+        false -> {fun_any_args, RetMeet}
+    end;
 meet_non_numeric(_, _) ->
     none.
 

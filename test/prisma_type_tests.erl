@@ -512,3 +512,11 @@ nominal_type_compiled_module_test() ->
             ok
     end,
     os:cmd("rm -rf " ++ TmpDir).
+
+meet_fun_type_with_fun_any_args_test() ->
+    FunTy = {fun_type, [any, {binary, 0, 8}], any},
+    AnyArgs = {fun_any_args, {binary, 0, 8}},
+    ?assertEqual({fun_type, [any, {binary, 0, 8}], {binary, 0, 8}}, prisma_type:meet(FunTy, AnyArgs)),
+    ?assertEqual({fun_type, [any, {binary, 0, 8}], {binary, 0, 8}}, prisma_type:meet(AnyArgs, FunTy)),
+    ?assertEqual(none, prisma_type:meet({fun_type, [any], integer}, AnyArgs)),
+    ?assertEqual({fun_any_args, {binary, 0, 8}}, prisma_type:meet({fun_any_args, any}, AnyArgs)).

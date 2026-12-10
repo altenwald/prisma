@@ -225,6 +225,9 @@ translate_guard(Expr) ->
 
 translate_expr({'__block__', _Meta, [Single]}) ->
     translate_expr(Single);
+translate_expr({is_nil, Meta, [Arg]}) ->
+    Anno = meta_anno(Meta),
+    {op, Anno, '==', translate_expr(Arg), {atom, Anno, nil}};
 translate_expr({'__block__', Meta, Exprs}) when is_list(Exprs), Exprs =/= [] ->
     {'block', meta_anno(Meta), [translate_expr(E) || E <- Exprs]};
 translate_expr({'=', Meta, [Pat, Rhs]}) ->
@@ -505,9 +508,10 @@ translate_with_unwrapped([], DoAst, Anno) ->
 translate_with_unwrapped([{'<-', CMeta, [Pat, Rhs]} | Rest], DoAst, Anno) ->
     CAnno = meta_anno(CMeta),
     RestExpr = translate_with_unwrapped(Rest, DoAst, Anno),
+    {ErlPat, Guards} = split_guarded_pattern(Pat),
     FailClause = {clause, CAnno, [{var, CAnno, '_with_fail'}], [], [{var, CAnno, '_with_fail'}]},
     {'case', CAnno, translate_expr(Rhs), [
-        {clause, CAnno, [translate_pattern(Pat)], [], [RestExpr]},
+        {clause, CAnno, [ErlPat], Guards, [RestExpr]},
         FailClause
     ]};
 translate_with_unwrapped([Other | Rest], DoAst, Anno) ->
@@ -518,14 +522,20 @@ translate_with_tagged([], DoAst, Anno) ->
 translate_with_tagged([{'<-', CMeta, [Pat, Rhs]} | Rest], DoAst, Anno) ->
     CAnno = meta_anno(CMeta),
     RestExpr = translate_with_tagged(Rest, DoAst, Anno),
+    {ErlPat, Guards} = split_guarded_pattern(Pat),
     FailTuple = {tuple, CAnno, [{atom, CAnno, '__with_else__'}, {var, CAnno, '_with_fail'}]},
     FailClause = {clause, CAnno, [{var, CAnno, '_with_fail'}], [], [FailTuple]},
     {'case', CAnno, translate_expr(Rhs), [
-        {clause, CAnno, [translate_pattern(Pat)], [], [RestExpr]},
+        {clause, CAnno, [ErlPat], Guards, [RestExpr]},
         FailClause
     ]};
 translate_with_tagged([Other | Rest], DoAst, Anno) ->
     {'block', Anno, [translate_expr(Other), translate_with_tagged(Rest, DoAst, Anno)]}.
+
+split_guarded_pattern({'when', _, [Pat, Guard]}) ->
+    {translate_pattern(Pat), [[translate_guard(Guard)]]};
+split_guarded_pattern(Pat) ->
+    {translate_pattern(Pat), []}.
 
 translate_for(Anno, QualArgs, Opts) ->
     Qualifiers = [translate_for_qualifier(Q) || Q <- QualArgs],

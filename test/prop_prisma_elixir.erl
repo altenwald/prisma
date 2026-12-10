@@ -443,7 +443,7 @@ build_negative_or_compound_source(CaseKind) ->
             "    try do\n"
             "      if x == :boom, do: raise(\"boom\"), else: 42\n"
             "    rescue\n"
-            "      e in ArgumentError -> e.message\n"
+            "      e in ArgumentError -> \"error: \" <> e.message\n"
             "    end\n"
             "  end\n";
         for_into_bin_bad_spec ->

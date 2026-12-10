@@ -306,7 +306,7 @@ elixir_ssa_versioning_and_wildcard_struct_test() ->
     {ok, CompleteContract} = prisma_pplt:lookup_mfa({Mod, complete, 2}, Pplt),
     ?assertMatch({fun_type, [any, any], _}, CompleteContract#func_contract.inferred_type),
     {ok, AnyStructContract} = prisma_pplt:lookup_mfa({Mod, handle_any_struct, 1}, Pplt),
-    ?assertMatch({fun_type, [{map, [{exact, {atom_lit, '__struct__'}, any}]}], _}, AnyStructContract#func_contract.inferred_type).
+    ?assertMatch({fun_type, [{map, [{assoc, any, any}, {exact, {atom_lit, '__struct__'}, any}]}], _}, AnyStructContract#func_contract.inferred_type).
 
 elixir_cond_default_branch_test() ->
     Mod = 'Elixir.PrismaRepro',
@@ -1342,3 +1342,65 @@ mix_config_and_args_otp_apps_test() ->
                  'Elixir.Mix.Tasks.Prisma':parse_mix_config([{otp_apps, [stdlib, crypto]}])),
     ?assertMatch(#{otp_apps := [stdlib]},
                  'Elixir.Mix.Tasks.Prisma':parse_args([<<"--otp-app">>, <<"stdlib">>])).
+
+elixir_open_struct_pattern_range_and_with_guard_test() ->
+    Mod = 'Elixir.PrismaPressRegressions',
+    BoxStruct = {'%', [{line, 1}], [
+        {'__aliases__', [{line, 1}], ['Box']},
+        {'%{}', [{line, 1}], []}
+    ]},
+    RangeExpr = {'%', [{line, 2}], [
+        {'__aliases__', [{line, 2}], ['Range']},
+        {'%{}', [{line, 2}], [{first, 0}, {last, 3}, {step, 1}]}
+    ]},
+    Definitions = [
+        {{get_children, 1}, def, [{line, 1}], [
+            {[{line, 1}], [BoxStruct], [],
+             {{'.', [{line, 1}], [{'__block__', [], [BoxStruct]}, children]}, [{line, 1}], []}}
+        ]},
+        {{get_field, 1}, def, [{line, 2}], [
+            {[{line, 2}], [{'=', [{line, 2}], [BoxStruct, {b, [{line, 2}], nil}]}], [],
+             {{'.', [{line, 2}], [{b, [{line, 2}], nil}, children]}, [{line, 2}], []}}
+        ]},
+        {{sum_range, 0}, def, [{line, 3}], [
+            {[{line, 3}], [], [],
+             {'for', [{line, 3}], [
+                 {'<-', [{line, 3}], [{i, [{line, 3}], nil}, RangeExpr]},
+                 [{do, {'+', [{line, 3}], [{i, [{line, 3}], nil}, 1]}}]
+             ]}}
+        ]},
+        {{with_not_nil, 1}, def, [{line, 4}], [
+            {[{line, 4}], [{x, [{line, 4}], nil}], [],
+             {'with', [{line, 4}], [
+                 {'<-', [{line, 4}], [
+                     {'when', [{line, 4}], [{v, [{line, 4}], nil}, {'not', [{line, 4}], [{is_nil, [{line, 4}], [{v, [{line, 4}], nil}]}]}]},
+                     {'case', [{line, 4}], [{x, [{line, 4}], nil}, [
+                         {do, [
+                             {'->', [{line, 4}], [[true], 1.0]},
+                             {'->', [{line, 4}], [[false], nil]}
+                         ]}
+                     ]]}
+                 ]},
+                 [
+                     {do, {'+', [{line, 4}], [{v, [{line, 4}], nil}, 1.0]}},
+                     {'else', [{'->', [{line, 4}], [[nil], 0.0]}]}
+                 ]
+             ]}}
+        ]}
+    ],
+    Dbgi = {debug_info_v1, elixir_erl, {elixir_v1, #{
+        module => Mod,
+        definitions => Definitions
+    }, []}},
+    Exports = [{get_field, 1}, {sum_range, 0}, {with_not_nil, 1}],
+    Sum = prisma_elixir:from_elixir_dbgi(Mod, Dbgi, Exports, #module_summary{
+        module = Mod,
+        language = elixir,
+        exports = Exports
+    }),
+    Pplt = (prisma_pplt:new())#prisma_pplt{modules = #{Mod => Sum}},
+    ?assertEqual([], prisma_checker:check_module(Sum, Pplt, #{mode => hybrid})),
+    {ok, RangeFC} = prisma_pplt:lookup_mfa({Mod, sum_range, 0}, Pplt),
+    ?assertEqual({fun_type, [], {list, integer}}, RangeFC#func_contract.inferred_type),
+    {ok, WithFC} = prisma_pplt:lookup_mfa({Mod, with_not_nil, 1}, Pplt),
+    ?assertMatch({fun_type, [any], float}, WithFC#func_contract.inferred_type).
