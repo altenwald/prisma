@@ -45,7 +45,8 @@ gen_elixir_program() ->
                   receive_expr, bitstring_size_expr, zero_arg_remote_expr,
                   struct_vs_map_expr, open_struct_field_expr, range_for_expr,
                   guarded_with_nil_expr, tuple_subtract_expr, fun_any_args_expr,
-                  nested_struct_pipe_enum_expr, for_map_into_expr, compound_guard_expr]),
+                  nested_struct_pipe_enum_expr, for_map_into_expr, compound_guard_expr,
+                  local_any_arith_pos_int_expr]),
         oneof([int_val, bin_val, atom_val]),
         boolean()
     }.
@@ -131,7 +132,12 @@ build_elixir_source({Kind, RetKind, BadSpec}) ->
         for_map_into_expr ->
             "    for {k, v} <- %{a: " ++ RuntimeVal ++ "}, into: %{}, do: {k, v}\n";
         compound_guard_expr ->
-            "    guard_pick(if(Helper.val() == :ok, do: 1, else: \"ok\"), " ++ RuntimeVal ++ ")\n"
+            "    guard_pick(if(Helper.val() == :ok, do: 1, else: \"ok\"), " ++ RuntimeVal ++ ")\n";
+        local_any_arith_pos_int_expr ->
+            "    %{w: w} = Helper.dyn_map()\n"
+            "    _ = w * 2\n"
+            "    _ = div(w, 2)\n"
+            "    {w, 1}\n"
     end,
     FinalSpec = case Kind of
         for_expr ->
@@ -153,6 +159,11 @@ build_elixir_source({Kind, RetKind, BadSpec}) ->
             case BadSpec of
                 true -> "integer()";
                 false -> "%{optional(atom()) => " ++ ExpectedSpec ++ "}"
+            end;
+        local_any_arith_pos_int_expr ->
+            case BadSpec of
+                true -> "atom()";
+                false -> "{pos_integer(), pos_integer()}"
             end;
         _ ->
             UsedSpec
@@ -188,6 +199,8 @@ build_elixir_source({Kind, RetKind, BadSpec}) ->
         "  end\n",
         "  @spec width() :: pos_integer()\n",
         "  def width(), do: 8\n",
+        "  @spec dyn_map() :: map()\n",
+        "  def dyn_map(), do: %{w: 42}\n",
         "end\n\n",
         "defmodule ", ModStr, " do\n",
         "  alias ", HelperStr, ", as: Helper, warn: false\n",

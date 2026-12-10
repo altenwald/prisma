@@ -1702,7 +1702,7 @@ constrain_ast_var({var, _, '_'}, _Type, Env) ->
     Env;
 constrain_ast_var({var, _, V}, Type, Env) ->
     Prev = maps:get(V, Env, any),
-    case Prev =:= any andalso Type =:= number andalso not is_param_var(V) of
+    case Prev =:= any andalso not is_param_var(V) of
         true ->
             Env;
         false ->
