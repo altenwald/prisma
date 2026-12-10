@@ -233,7 +233,20 @@ infer_clause(Mod, MFA, {clause, Anno, PatArgs, Guards, Body}, SpecArgLists, RemA
                     end,
                     {{unreachable, OpaqueWarns ++ TestWarns ++ GuardWarns}, RemArgs};
                 {ok, Env1} ->
-                    {RetType, EnvFinal, Warns, Sites} = infer_body(Mod, MFA, Body, Env1, AllContracts, [], []),
+                    PrevParams = get('$prisma_param_vars'),
+                    ParamVars = case SpecArgLists of
+                        [] -> top_param_vars(PatArgs);
+                        _ -> #{}
+                    end,
+                    put('$prisma_param_vars', ParamVars),
+                    {RetType, EnvFinal, Warns, Sites} = try
+                        infer_body(Mod, MFA, Body, Env1, AllContracts, [], [])
+                    after
+                        case PrevParams of
+                            undefined -> erase('$prisma_param_vars');
+                            _ -> put('$prisma_param_vars', PrevParams)
+                        end
+                    end,
                     RefinedArgs = [refine_pat_type(P, T, EnvFinal) || {P, T} <- lists:zip(PatArgs, PatTypes)],
                     {{ok, RefinedArgs, RetType, OpaqueWarns ++ TestWarns ++ Warns, Sites}, NextRem}
             end
@@ -1689,12 +1702,31 @@ constrain_ast_var({var, _, '_'}, _Type, Env) ->
     Env;
 constrain_ast_var({var, _, V}, Type, Env) ->
     Prev = maps:get(V, Env, any),
-    case prisma_type:meet(Prev, Type) of
-        none -> Env;
-        M -> Env#{V => M}
+    case Prev =:= any andalso Type =:= number andalso not is_param_var(V) of
+        true ->
+            Env;
+        false ->
+            case prisma_type:meet(Prev, Type) of
+                none -> Env;
+                M -> Env#{V => M}
+            end
     end;
 constrain_ast_var(_, _Type, Env) ->
     Env.
+
+is_param_var(V) ->
+    case get('$prisma_param_vars') of
+        M when is_map(M) -> maps:is_key(V, M);
+        _ -> false
+    end.
+
+top_param_vars(PatArgs) ->
+    lists:foldl(fun collect_top_var/2, #{}, PatArgs).
+
+collect_top_var({var, _, '_'}, Acc) -> Acc;
+collect_top_var({var, _, V}, Acc) -> Acc#{V => true};
+collect_top_var({match, _, L, R}, Acc) -> collect_top_var(R, collect_top_var(L, Acc));
+collect_top_var(_, Acc) -> Acc.
 
 refine_match_scrutinee_vars({match, _, {var, _, V}, Rhs}, Pats, Remaining, Env) ->
     ClauseType = case Pats of
