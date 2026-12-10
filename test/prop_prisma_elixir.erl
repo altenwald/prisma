@@ -43,7 +43,8 @@ gen_elixir_program() ->
     {
         elements([case_expr, cond_expr, with_expr, for_expr, try_after_expr,
                   receive_expr, bitstring_size_expr, zero_arg_remote_expr,
-                  struct_vs_map_expr]),
+                  struct_vs_map_expr, open_struct_field_expr, range_for_expr,
+                  guarded_with_nil_expr, tuple_subtract_expr, fun_any_args_expr]),
         oneof([int_val, bin_val, atom_val]),
         boolean()
     }.
@@ -102,13 +103,43 @@ build_elixir_source({Kind, RetKind, BadSpec}) ->
             "    m = %{k: " ++ RuntimeVal ++ "}\n"
             "    m.k\n";
         struct_vs_map_expr ->
-            "    pick(%{k: " ++ RuntimeVal ++ "})\n"
+            "    pick(%{k: " ++ RuntimeVal ++ "})\n";
+        open_struct_field_expr ->
+            "    case %__MODULE__{entry: 1, other: " ++ RuntimeVal ++ "} do\n"
+            "      %__MODULE__{entry: _} = s -> s.other\n"
+            "    end\n";
+        range_for_expr ->
+            "    for _i <- 0..2, do: " ++ RuntimeVal ++ "\n";
+        guarded_with_nil_expr ->
+            "    with v when not is_nil(v) <- (if Helper.val() == :ok, do: " ++ RuntimeVal ++ ", else: nil) do\n"
+            "      v\n"
+            "    else\n"
+            "      nil -> " ++ RuntimeVal ++ "\n"
+            "    end\n";
+        tuple_subtract_expr ->
+            "    case {if(Helper.val() == :ok, do: " ++ RuntimeVal ++ ", else: nil), if(Helper.val() == :ok, do: " ++ RuntimeVal ++ ", else: nil)} do\n"
+            "      {nil, _} -> " ++ RuntimeVal ++ "\n"
+            "      {_, nil} -> " ++ RuntimeVal ++ "\n"
+            "      {v, _} -> v\n"
+            "    end\n";
+        fun_any_args_expr ->
+            "    apply_cb(&replace_cb/2)\n"
     end,
     FinalSpec = case Kind of
         for_expr ->
             case BadSpec of
                 true -> "atom()";
                 false -> "[" ++ ExpectedSpec ++ "]"
+            end;
+        range_for_expr ->
+            case BadSpec of
+                true -> "atom()";
+                false -> "[" ++ ExpectedSpec ++ "]"
+            end;
+        fun_any_args_expr ->
+            case BadSpec of
+                true -> "integer()";
+                false -> "String.t()"
             end;
         _ ->
             UsedSpec
@@ -122,6 +153,12 @@ build_elixir_source({Kind, RetKind, BadSpec}) ->
             "  def pick(%{k: _}), do: " ++ RuntimeVal ++ "\n"
             "  def pick(v) when is_map(v), do: " ++ RuntimeVal ++ "\n"
             "  def pick(v) when is_list(v), do: " ++ RuntimeVal ++ "\n";
+        open_struct_field_expr ->
+            "  defstruct [:entry, :other]\n";
+        fun_any_args_expr ->
+            "  @spec apply_cb((... -> String.t())) :: String.t()\n"
+            "  defp apply_cb(f), do: f.(\"a\", \"b\")\n"
+            "  defp replace_cb(_whole, cap), do: cap\n";
         _ ->
             ""
     end,
