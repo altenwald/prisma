@@ -27,7 +27,7 @@
         "rebar.lock",
         "mix.exs",
         "README.md",
-        "DISCREPANCIES.md", "GRADUAL.md", "TYPESYSTEM.md",
+        "DISCREPANCIES.md", "GRADUAL.md", "TYPESYSTEM.md", "LSP.md",
         "LICENSE"
     ]}
 ]}.
