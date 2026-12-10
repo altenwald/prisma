@@ -2784,10 +2784,15 @@ bif_return_type(_Bif, _ArgTypes, Static, _Contracts) ->
     Static.
 
 map_get_return_type(KeyType, {map, Fields}) ->
-    Matches = [FV || {_Kind, FK, FV} <- Fields, prisma_type:meet(KeyType, FK) =/= none],
-    case Matches of
-        [] -> any;
-        _ -> prisma_type:normalize_union(Matches)
+    case [FV || {exact, FK, FV} <- Fields, FK =:= KeyType] of
+        [_ | _] = ExactMatches ->
+            prisma_type:normalize_union(ExactMatches);
+        [] ->
+            Matches = [FV || {_Kind, FK, FV} <- Fields, prisma_type:meet(KeyType, FK) =/= none],
+            case Matches of
+                [] -> any;
+                _ -> prisma_type:normalize_union(Matches)
+            end
     end;
 map_get_return_type(KeyType, {union, Members}) ->
     prisma_type:normalize_union([map_get_return_type(KeyType, M) || M <- Members]);

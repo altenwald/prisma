@@ -126,9 +126,7 @@ build_elixir_source({Kind, RetKind, BadSpec}) ->
         fun_any_args_expr ->
             "    apply_cb(&replace_cb/2)\n";
         nested_struct_pipe_enum_expr ->
-            "    [%__MODULE__{entry: " ++ RuntimeVal ++ ", other: 1}]\n"
-            "    |> Enum.map(fn %__MODULE__{} = item -> %__MODULE__{item | other: 2} end)\n"
-            "    |> List.first()\n"
+            "    (case (for %__MODULE__{} = item <- [%__MODULE__{entry: " ++ RuntimeVal ++ ", other: 1}], do: %__MODULE__{item | other: 2}) do [h | _] -> h end)\n"
             "    |> Map.fetch!(:entry)\n";
         for_map_into_expr ->
             "    for {k, v} <- %{a: " ++ RuntimeVal ++ "}, into: %{}, do: {k, v}\n";

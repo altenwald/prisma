@@ -2,7 +2,7 @@
 title = "Prisma — Static Type & Contract Verifier for Erlang, Mixed BEAM Projects & AI"
 description = "Sub-second compiler companion and static contract verifier with modular .pplt tables for Erlang, mixed Erlang/Elixir codebases, CI pipelines, and AI coding agents."
 url = "https://prisma.altenwald.com/"
-version = "0.2.13"
+version = "0.2.14"
 output_dir = "site"
 
 [authors]

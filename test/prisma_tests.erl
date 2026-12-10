@@ -4,7 +4,7 @@
 -include("prisma.hrl").
 
 extract_and_portable_pplt_test() ->
-    ?assertEqual(<<"0.2.13">>, prisma:version()),
+    ?assertEqual(<<"0.2.14">>, prisma:version()),
     BeamFile = code:where_is_file("prisma.beam"),
     ?assert(is_list(BeamFile)),
     EbinDir = filename:dirname(BeamFile),
