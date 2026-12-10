@@ -44,7 +44,8 @@ gen_elixir_program() ->
         elements([case_expr, cond_expr, with_expr, for_expr, try_after_expr,
                   receive_expr, bitstring_size_expr, zero_arg_remote_expr,
                   struct_vs_map_expr, open_struct_field_expr, range_for_expr,
-                  guarded_with_nil_expr, tuple_subtract_expr, fun_any_args_expr]),
+                  guarded_with_nil_expr, tuple_subtract_expr, fun_any_args_expr,
+                  nested_struct_pipe_enum_expr, for_map_into_expr, compound_guard_expr]),
         oneof([int_val, bin_val, atom_val]),
         boolean()
     }.
@@ -123,7 +124,16 @@ build_elixir_source({Kind, RetKind, BadSpec}) ->
             "      {v, _} -> v\n"
             "    end\n";
         fun_any_args_expr ->
-            "    apply_cb(&replace_cb/2)\n"
+            "    apply_cb(&replace_cb/2)\n";
+        nested_struct_pipe_enum_expr ->
+            "    [%__MODULE__{entry: " ++ RuntimeVal ++ ", other: 1}]\n"
+            "    |> Enum.map(fn %__MODULE__{} = item -> %__MODULE__{item | other: 2} end)\n"
+            "    |> List.first()\n"
+            "    |> Map.fetch!(:entry)\n";
+        for_map_into_expr ->
+            "    for {k, v} <- %{a: " ++ RuntimeVal ++ "}, into: %{}, do: {k, v}\n";
+        compound_guard_expr ->
+            "    guard_pick(if(Helper.val() == :ok, do: 1, else: \"ok\"), " ++ RuntimeVal ++ ")\n"
     end,
     FinalSpec = case Kind of
         for_expr ->
@@ -140,6 +150,11 @@ build_elixir_source({Kind, RetKind, BadSpec}) ->
             case BadSpec of
                 true -> "integer()";
                 false -> "String.t()"
+            end;
+        for_map_into_expr ->
+            case BadSpec of
+                true -> "integer()";
+                false -> "%{optional(atom()) => " ++ ExpectedSpec ++ "}"
             end;
         _ ->
             UsedSpec
@@ -159,6 +174,11 @@ build_elixir_source({Kind, RetKind, BadSpec}) ->
             "  @spec apply_cb((... -> String.t())) :: String.t()\n"
             "  defp apply_cb(f), do: f.(\"a\", \"b\")\n"
             "  defp replace_cb(_whole, cap), do: cap\n";
+        nested_struct_pipe_enum_expr ->
+            "  defstruct [:entry, :other]\n";
+        compound_guard_expr ->
+            "  defp guard_pick(x, v) when is_integer(x) and x > 0, do: v\n"
+            "  defp guard_pick(x, v) when is_binary(x) or is_atom(x), do: v\n";
         _ ->
             ""
     end,
