@@ -660,7 +660,12 @@ meet_non_numeric({map, _} = M, any_map) -> M;
 meet_non_numeric({map, F1}, {map, F2}) ->
     meet_map_fields(F1, F2);
 meet_non_numeric({fun_type, A1, R1}, {fun_type, A2, R2}) when length(A1) =:= length(A2) ->
-    ArgMeets = [meet(X, Y) || {X, Y} <- lists:zip(A1, A2)],
+    ArgPairs = lists:zip(A1, A2),
+    ArgMeets = [meet(X, Y) || {X, Y} <- ArgPairs],
+    ArgsClash = lists:any(
+        fun({{X, Y}, M}) -> M =:= none andalso X =/= none andalso Y =/= none end,
+        lists:zip(ArgPairs, ArgMeets)
+    ),
     %% a function that never returns (`none', `no_return()') fits any return type: the bottom type is not a clash
     RetMeet = case {R1, R2} of
         {none, _} -> none;
@@ -668,7 +673,7 @@ meet_non_numeric({fun_type, A1, R1}, {fun_type, A2, R2}) when length(A1) =:= len
         _ -> meet(R1, R2)
     end,
     ReturnsClash = RetMeet =:= none andalso R1 =/= none andalso R2 =/= none,
-    case lists:member(none, ArgMeets) orelse ReturnsClash of
+    case ArgsClash orelse ReturnsClash of
         true -> none;
         false -> {fun_type, ArgMeets, RetMeet}
     end;

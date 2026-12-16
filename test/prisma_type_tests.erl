@@ -519,4 +519,8 @@ meet_fun_type_with_fun_any_args_test() ->
     ?assertEqual({fun_type, [any, {binary, 0, 8}], {binary, 0, 8}}, prisma_type:meet(FunTy, AnyArgs)),
     ?assertEqual({fun_type, [any, {binary, 0, 8}], {binary, 0, 8}}, prisma_type:meet(AnyArgs, FunTy)),
     ?assertEqual(none, prisma_type:meet({fun_type, [any], integer}, AnyArgs)),
-    ?assertEqual({fun_any_args, {binary, 0, 8}}, prisma_type:meet({fun_any_args, any}, AnyArgs)).
+    ?assertEqual({fun_any_args, {binary, 0, 8}}, prisma_type:meet({fun_any_args, any}, AnyArgs)),
+    ?assertEqual({fun_type, [none], atom},
+                 prisma_type:meet({fun_type, [none], atom}, {fun_type, [integer], atom})),
+    ?assertEqual(none,
+                 prisma_type:meet({fun_type, [binary], atom}, {fun_type, [integer], atom})).
