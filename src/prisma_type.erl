@@ -855,16 +855,32 @@ improper_chain(E, Tail) -> {improper_list, E, Tail}.
 meet_map_fields(F1, F2) ->
     Exact1 = #{K => V || {exact, K, V} <- F1},
     Exact2 = #{K => V || {exact, K, V} <- F2},
-    CommonKeys = [K || K <- maps:keys(Exact1), maps:is_key(K, Exact2)],
-    HasConflict = lists:any(
-        fun(K) ->
-            meet(maps:get(K, Exact1), maps:get(K, Exact2)) =:= none
+    AllExactKeys = lists:usort(maps:keys(Exact1) ++ maps:keys(Exact2)),
+    MeetExacts = lists:foldl(
+        fun(_K, conflict) -> conflict;
+           (K, Acc) ->
+            case {maps:find(K, Exact1), maps:find(K, Exact2)} of
+                {{ok, V1}, {ok, V2}} ->
+                    M = meet(V1, V2),
+                    case M =:= none andalso V1 =/= none andalso V2 =/= none of
+                        true -> conflict;
+                        false -> [{exact, K, M} | Acc]
+                    end;
+                {{ok, V1}, error} ->
+                    [{exact, K, V1} | Acc];
+                {error, {ok, V2}} ->
+                    [{exact, K, V2} | Acc]
+            end
         end,
-        CommonKeys
+        [],
+        AllExactKeys
     ),
-    case HasConflict of
-        true -> none;
-        false -> {map, lists:usort(F1 ++ F2)}
+    case MeetExacts of
+        conflict ->
+            none;
+        _ ->
+            Assocs = [F || {assoc, _, _} = F <- F1 ++ F2],
+            {map, lists:usort(MeetExacts ++ Assocs)}
     end.
 
 %% @doc Substitutes type variables (`{var, Name}') according to `Env'.

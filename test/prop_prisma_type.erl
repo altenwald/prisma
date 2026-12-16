@@ -199,3 +199,45 @@ prop_prisma_widen_is_idempotent() ->
             W = prisma_type:widen(T),
             W =:= prisma_type:widen(W)
         end).
+
+%% Rich type generator covering none, any, funs, nominal types, and open/closed maps.
+rich_stype() ->
+    ?SIZED(Size, rich_stype(min(Size, 3))).
+
+rich_stype(0) ->
+    oneof([none, any, integer, float, number, atom, boolean, {atom_lit, a},
+           {binary, 0, 8}, any_fun, any_map,
+           {nominal, mod_a, id, [], integer},
+           {nominal, mod_b, id, [], integer}]);
+rich_stype(N) ->
+    Sub = ?LAZY(rich_stype(N div 2)),
+    frequency([
+        {4, rich_stype(0)},
+        {2, ?LET({Args, Ret}, {resize(2, list(Sub)), Sub}, {fun_type, Args, Ret})},
+        {1, ?LET(Ret, Sub, {fun_any_args, Ret})},
+        {1, ?LET(V, Sub, {map, [{exact, {atom_lit, k}, V}]})},
+        {1, ?LET(V, Sub, {map, [{exact, {atom_lit, k}, V}, {assoc, any, any}]})},
+        {1, ?LET(Ts, resize(2, non_empty(list(Sub))), prisma_type:normalize_union(Ts))}
+    ]).
+
+%% Algebraic consistency across fun_type, fun_any_args, none, nominal, and maps:
+%% reflexivity, lower/upper bounds for meet/join, symmetry of meet emptiness, and
+%% consistent_subtype(A, B) (for non-none A) implying meet(A, B) =/= none.
+prop_fun_and_nominal_algebra_is_consistent() ->
+    ?FORALL({A, B}, {rich_stype(), rich_stype()},
+        begin
+            Refl = prisma_type:consistent_subtype(A, A),
+            M = prisma_type:meet(A, B),
+            MRev = prisma_type:meet(B, A),
+            SymEmpty = (M =:= none) =:= (MRev =:= none),
+            Lower = prisma_type:consistent_subtype(M, A)
+                    andalso prisma_type:consistent_subtype(M, B),
+            J = prisma_type:join(A, B),
+            Upper = prisma_type:consistent_subtype(A, J)
+                    andalso prisma_type:consistent_subtype(B, J),
+            SubMeet = case A =/= none andalso B =/= none andalso prisma_type:consistent_subtype(A, B) of
+                true -> M =/= none;
+                false -> true
+            end,
+            Refl andalso SymEmpty andalso Lower andalso Upper andalso SubMeet
+        end).
