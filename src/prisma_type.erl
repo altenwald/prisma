@@ -17,6 +17,7 @@
 -export([
     from_abstract/1,
     from_type_attr/3,
+    parse_record_field/1,
     normalize_union/1,
     widen/1,
     join/2,
@@ -60,6 +61,7 @@
     | any_tuple
     | {tuple, [stype()]}
     | {record, atom(), [{atom(), stype()}]}
+    | {native_record, module(), atom(), [{atom(), stype()}]}
     | nil
     | {list, stype()}
     | {nonempty_list, stype()}
@@ -135,6 +137,8 @@ from_abstract({type, _, tuple, any}) ->
     any_tuple;
 from_abstract({type, _, tuple, Elements}) when is_list(Elements) ->
     {tuple, [from_abstract(E) || E <- Elements]};
+from_abstract({type, _, record, [{tuple, _, [{atom, _, Mod}, {atom, _, Name}]} | Fields]}) ->
+    {native_record, Mod, Name, [parse_record_field(F) || F <- Fields]};
 from_abstract({type, _, record, [{atom, _, Name} | Fields]}) ->
     {record, Name, [parse_record_field(F) || F <- Fields]};
 from_abstract({type, _, nil, []}) ->
@@ -233,6 +237,7 @@ widen({nonempty_list, _}, 0) -> any;
 widen({improper_list, _, _}, 0) -> any;
 widen({map, _}, 0) -> any;
 widen({record, _, _}, 0) -> any;
+widen({native_record, Mod, Name, _}, 0) -> {native_record, Mod, Name, []};
 widen({fun_type, _, _}, 0) -> any;
 widen(Atomic, 0) -> Atomic;
 widen({tuple, [{atom_lit, Tag} = T, Payload]}, ?WIDEN_DEPTH)
@@ -244,6 +249,7 @@ widen({nonempty_list, Elem}, Depth) -> {nonempty_list, widen(Elem, Depth - 1)};
 widen({improper_list, Elem, Tail}, Depth) -> {improper_list, widen(Elem, Depth - 1), widen(Tail, Depth - 1)};
 widen({map, Fields}, Depth) -> {map, [{Kind, widen(K, Depth - 1), widen(V, Depth - 1)} || {Kind, K, V} <- Fields]};
 widen({record, Name, Fields}, Depth) -> {record, Name, [{F, widen(T, Depth - 1)} || {F, T} <- Fields]};
+widen({native_record, Mod, Name, Fields}, Depth) -> {native_record, Mod, Name, [{F, widen(T, Depth - 1)} || {F, T} <- Fields]};
 widen({fun_type, Args, Ret}, Depth) -> {fun_type, [widen(A, Depth - 1) || A <- Args], widen(Ret, Depth - 1)};
 widen(Other, _Depth) -> Other.
 
@@ -434,13 +440,9 @@ subtype_non_numeric({record, Name, _}, {tuple, [{atom_lit, Name} | _]}) -> true;
 subtype_non_numeric({tuple, E1}, {tuple, E2}) when length(E1) =:= length(E2) ->
     lists:all(fun({A, B}) -> consistent_subtype(A, B) end, lists:zip(E1, E2));
 subtype_non_numeric({record, Name, F1}, {record, Name, F2}) ->
-    lists:all(
-        fun({FieldName, SuperType}) ->
-            SubType = proplists:get_value(FieldName, F1, any),
-            consistent_subtype(SubType, SuperType)
-        end,
-        F2
-    );
+    subtype_record_fields(F1, F2);
+subtype_non_numeric({native_record, Mod, Name, F1}, {native_record, Mod, Name, F2}) ->
+    subtype_record_fields(F1, F2);
 subtype_non_numeric({map, _}, any_map) -> true;
 subtype_non_numeric(any_map, {map, _}) -> true;
 subtype_non_numeric({map, SubFields}, {map, SuperFields}) ->
@@ -613,6 +615,8 @@ meet_non_numeric(any_tuple, {record, _, _} = R) -> R;
 meet_non_numeric({record, _, _} = R, any_tuple) -> R;
 meet_non_numeric({record, Name, F1}, {record, Name, F2}) ->
     meet_record_fields(Name, F1, F2);
+meet_non_numeric({native_record, Mod, Name, F1}, {native_record, Mod, Name, F2}) ->
+    meet_native_record_fields(Mod, Name, F1, F2);
 meet_non_numeric({tuple, E1}, {tuple, E2}) when length(E1) =:= length(E2) ->
     Meets = [meet(A, B) || {A, B} <- lists:zip(E1, E2)],
     case lists:member(none, Meets) of
@@ -786,13 +790,33 @@ meet_tuple_with_record(Tag, Name, Record) ->
         _ -> Record
     end.
 
-meet_record_fields(Name, [], F2) -> {record, Name, F2};
-meet_record_fields(Name, F1, []) -> {record, Name, F1};
 meet_record_fields(Name, F1, F2) ->
+    case meet_record_fields_only(F1, F2) of
+        none -> none;
+        Merged -> {record, Name, Merged}
+    end.
+
+meet_native_record_fields(Mod, Name, F1, F2) ->
+    case meet_record_fields_only(F1, F2) of
+        none -> none;
+        Merged -> {native_record, Mod, Name, Merged}
+    end.
+
+meet_record_fields_only([], F2) -> F2;
+meet_record_fields_only(F1, []) -> F1;
+meet_record_fields_only(F1, F2) ->
     M1 = maps:from_list(F1),
     M2 = maps:from_list(F2),
     Common = [K || K <- maps:keys(M1), is_map_key(K, M2)],
-    case lists:any(fun(K) -> meet(maps:get(K, M1), maps:get(K, M2)) =:= none end, Common) of
+    Clash = lists:any(
+        fun(K) ->
+            V1 = maps:get(K, M1),
+            V2 = maps:get(K, M2),
+            meet(V1, V2) =:= none andalso V1 =/= none andalso V2 =/= none
+        end,
+        Common
+    ),
+    case Clash of
         true ->
             none;
         false ->
@@ -806,8 +830,17 @@ meet_record_fields(Name, F1, F2) ->
                 M1,
                 M2
             ),
-            {record, Name, lists:sort(maps:to_list(Merged))}
+            lists:sort(maps:to_list(Merged))
     end.
+
+subtype_record_fields(F1, F2) ->
+    lists:all(
+        fun({FieldName, SuperType}) ->
+            SubType = proplists:get_value(FieldName, F1, any),
+            consistent_subtype(SubType, SuperType)
+        end,
+        F2
+    ).
 
 is_union({union, _}) -> true;
 is_union(_) -> false.
@@ -893,6 +926,8 @@ substitute({tuple, Elems}, Env) ->
     {tuple, [substitute(E, Env) || E <- Elems]};
 substitute({record, Name, Fields}, Env) ->
     {record, Name, [{F, substitute(T, Env)} || {F, T} <- Fields]};
+substitute({native_record, Mod, Name, Fields}, Env) ->
+    {native_record, Mod, Name, [{F, substitute(T, Env)} || {F, T} <- Fields]};
 substitute({list, Elem}, Env) ->
     {list, substitute(Elem, Env)};
 substitute({nonempty_list, Elem}, Env) ->
@@ -966,6 +1001,30 @@ expand(CallerMod, CurrentMod, {improper_list, Elem, Tail}, LookupFun, Visited) -
         Error ->
             Error
     end;
+expand(CallerMod, CurrentMod, {record, Name, Fields}, LookupFun, Visited) ->
+    case expand_record_fields(CallerMod, CurrentMod, Fields, LookupFun, Visited) of
+        {ok, ExpFields} ->
+            case LookupFun({CurrentMod, Name, native_record}) of
+                {ok, #type_decl{body = {native_record, CurrentMod, Name, DefFields}}} ->
+                    {ok, {native_record, CurrentMod, Name, merge_spec_record_fields(ExpFields, DefFields)}};
+                _ ->
+                    {ok, {record, Name, ExpFields}}
+            end;
+        Error ->
+            Error
+    end;
+expand(CallerMod, CurrentMod, {native_record, TargetMod, Name, Fields}, LookupFun, Visited) ->
+    case expand_record_fields(CallerMod, CurrentMod, Fields, LookupFun, Visited) of
+        {ok, ExpFields} ->
+            case LookupFun({TargetMod, Name, native_record}) of
+                {ok, #type_decl{body = {native_record, TargetMod, Name, DefFields}}} ->
+                    {ok, {native_record, TargetMod, Name, merge_spec_record_fields(ExpFields, DefFields)}};
+                _ ->
+                    {ok, {native_record, TargetMod, Name, ExpFields}}
+            end;
+        Error ->
+            Error
+    end;
 expand(CallerMod, CurrentMod, {map, Fields}, LookupFun, Visited) ->
     expand_map_fields(CallerMod, CurrentMod, Fields, LookupFun, Visited, []);
 expand(CallerMod, CurrentMod, {union, Members}, LookupFun, Visited) ->
@@ -1020,6 +1079,32 @@ expand_remote(CallerMod, TargetMod, Name, Args, LookupFun, Visited) ->
         Error ->
             Error
     end.
+
+expand_record_fields(_CallerMod, _CurrentMod, [], _LookupFun, _Visited) ->
+    {ok, []};
+expand_record_fields(CallerMod, CurrentMod, Fields, LookupFun, Visited) ->
+    expand_record_fields(CallerMod, CurrentMod, Fields, LookupFun, Visited, []).
+
+expand_record_fields(_CallerMod, _CurrentMod, [], _LookupFun, _Visited, Acc) ->
+    {ok, lists:reverse(Acc)};
+expand_record_fields(CallerMod, CurrentMod, [{FName, V} | Rest], LookupFun, Visited, Acc) ->
+    case expand(CallerMod, CurrentMod, V, LookupFun, Visited) of
+        {ok, ExpV} ->
+            expand_record_fields(CallerMod, CurrentMod, Rest, LookupFun, Visited, [{FName, ExpV} | Acc]);
+        Error ->
+            Error
+    end.
+
+merge_spec_record_fields([], DefFields) ->
+    DefFields;
+merge_spec_record_fields(SpecFields, DefFields) ->
+    DefMap = maps:from_list(DefFields),
+    Merged = lists:foldl(
+        fun({FName, FType}, Acc) -> Acc#{FName => FType} end,
+        DefMap,
+        SpecFields
+    ),
+    lists:sort(maps:to_list(Merged)).
 
 expand_list(CallerMod, CurrentMod, List, LookupFun, Visited) ->
     lists:foldr(
@@ -1397,6 +1482,8 @@ format_type({fun_any_args, Ret}, erlang) ->
     ["fun((...) -> ", format_type(Ret, erlang), ")"];
 format_type({record, Name, Fields}, Lang) ->
     ["#", atom_to_list(Name), "{", format_record_fields(Fields, Lang), "}"];
+format_type({native_record, Mod, Name, Fields}, Lang) ->
+    ["#", atom_to_list(Mod), ":", atom_to_list(Name), "{", format_record_fields(Fields, Lang), "}"];
 format_type({remote_type, Mod, Name, Args}, Lang) ->
     format_remote_type(Mod, Name, Args, Lang);
 format_type({local_type, Name, Args}, Lang) ->

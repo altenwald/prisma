@@ -176,6 +176,29 @@ specs_and_types_in(Mod, Forms) ->
                 {SAcc#{{Mod, F, A} => [prisma_type:from_abstract(C) || C <- Clauses]}, TAcc};
            ({attribute, _, spec, {{M, F, A}, Clauses}}, {SAcc, TAcc}) ->
                 {SAcc#{{M, F, A} => [prisma_type:from_abstract(C) || C <- Clauses]}, TAcc};
+           ({attribute, _, export_record, ExpList}, {SAcc, TAcc}) when is_list(ExpList) ->
+                Marked = maps:map(
+                    fun({M, RName, native_record}, Decl) when M =:= Mod ->
+                        case lists:member(RName, ExpList) of
+                            true -> Decl#type_decl{exported = true};
+                            false -> Decl
+                        end;
+                       (_, Decl) -> Decl
+                    end,
+                    TAcc
+                ),
+                {SAcc, Marked};
+           ({attribute, _, native_record, {RName, FieldList}}, {SAcc, TAcc}) ->
+                DefFields = [prisma_type:parse_record_field(F) || F <- FieldList],
+                Key = {Mod, RName, native_record},
+                Decl = #type_decl{
+                    key = Key,
+                    kind = native_record,
+                    exported = false,
+                    params = [],
+                    body = {native_record, Mod, RName, DefFields}
+                },
+                {SAcc, TAcc#{Key => Decl}};
            ({attribute, _, Kind, {TName, BodyAst, Params}}, {SAcc, TAcc})
              when (Kind =:= type orelse Kind =:= opaque orelse Kind =:= nominal), is_list(Params) ->
                 Arity = length(Params),
@@ -237,38 +260,51 @@ parse_abstract_forms(Forms, Exports, Summary) ->
     #module_summary{}.
 parse_abstract_forms(Forms, Exports, #module_summary{module = Mod, export_types = AttrExpTypes} = Summary, Opts) ->
     ExportSet = maps:from_list([{FA, true} || FA <- Exports]),
-    {RawTypes, FormExpTypes, Specs, InitialFuncs, ClausesByMFA, _GenSet, RecDefs, Behaviours, Callbacks} = lists:foldl(
-        fun(Form, {TAcc, ETAcc, SAcc, FAcc, CAcc, GAcc, RAcc, BAcc, CBAcc}) ->
+    {RawTypes, FormExpTypes, FormExpRecords, Specs, InitialFuncs, ClausesByMFA, _GenSet, RecDefs, Behaviours, Callbacks} = lists:foldl(
+        fun(Form, {TAcc, ETAcc, ERAcc, SAcc, FAcc, CAcc, GAcc, RAcc, BAcc, CBAcc}) ->
             case Form of
                 {attribute, _Anno, compiler_generated, {F, A}} ->
-                    {TAcc, ETAcc, SAcc, FAcc, CAcc, GAcc#{{Mod, F, A} => true}, RAcc, BAcc, CBAcc};
+                    {TAcc, ETAcc, ERAcc, SAcc, FAcc, CAcc, GAcc#{{Mod, F, A} => true}, RAcc, BAcc, CBAcc};
                 {attribute, _Anno, AttrName, AttrVal}
                   when AttrName =:= compile; AttrName =:= dialyzer ->
-                    {TAcc, ETAcc, SAcc, FAcc, CAcc, add_suppressed_funcs(Mod, AttrVal, GAcc), RAcc, BAcc, CBAcc};
+                    {TAcc, ETAcc, ERAcc, SAcc, FAcc, CAcc, add_suppressed_funcs(Mod, AttrVal, GAcc), RAcc, BAcc, CBAcc};
                 {attribute, _Anno, export_type, ExpList} when is_list(ExpList) ->
-                    {TAcc, ExpList ++ ETAcc, SAcc, FAcc, CAcc, GAcc, RAcc, BAcc, CBAcc};
+                    {TAcc, ExpList ++ ETAcc, ERAcc, SAcc, FAcc, CAcc, GAcc, RAcc, BAcc, CBAcc};
+                {attribute, _Anno, export_record, ExpList} when is_list(ExpList) ->
+                    {TAcc, ETAcc, ExpList ++ ERAcc, SAcc, FAcc, CAcc, GAcc, RAcc, BAcc, CBAcc};
                 {attribute, _Anno, Attr, BMod}
                   when (Attr =:= behaviour orelse Attr =:= behavior), is_atom(BMod) ->
-                    {TAcc, ETAcc, SAcc, FAcc, CAcc, GAcc, RAcc, [BMod | BAcc], CBAcc};
+                    {TAcc, ETAcc, ERAcc, SAcc, FAcc, CAcc, GAcc, RAcc, [BMod | BAcc], CBAcc};
                 {attribute, _Anno, Kind, {_TypeName, _TypeDef, _TypeArgs} = TypeAttr}
                   when Kind =:= type; Kind =:= opaque; Kind =:= nominal ->
                     Decl = prisma_type:from_type_attr(Mod, Kind, TypeAttr),
                     Key = Decl#type_decl.key,
-                    {TAcc#{Key => Decl}, ETAcc, SAcc, FAcc, CAcc, GAcc, RAcc, BAcc, CBAcc};
+                    {TAcc#{Key => Decl}, ETAcc, ERAcc, SAcc, FAcc, CAcc, GAcc, RAcc, BAcc, CBAcc};
+                {attribute, _Anno, native_record, {RecName, FieldList}} ->
+                    DefFields = [prisma_type:parse_record_field(F) || F <- FieldList],
+                    Key = {Mod, RecName, native_record},
+                    Decl = #type_decl{
+                        key = Key,
+                        kind = native_record,
+                        exported = false,
+                        params = [],
+                        body = {native_record, Mod, RecName, DefFields}
+                    },
+                    {TAcc#{Key => Decl}, ETAcc, ERAcc, SAcc, FAcc, CAcc, GAcc, RAcc, BAcc, CBAcc};
                 {attribute, _Anno, record, {RecName, FieldList}} ->
                     RecSize = 1 + length(FieldList),
-                    {TAcc, ETAcc, SAcc, FAcc, CAcc, GAcc, RAcc#{RecName => RecSize}, BAcc, CBAcc};
+                    {TAcc, ETAcc, ERAcc, SAcc, FAcc, CAcc, GAcc, RAcc#{RecName => RecSize}, BAcc, CBAcc};
                 {attribute, _Anno, callback, {{F, A}, SpecClauses}} ->
                     NormCallbacks = [prisma_type:from_abstract(S) || S <- SpecClauses],
-                    {TAcc, ETAcc, SAcc, FAcc, CAcc, GAcc, RAcc, BAcc, CBAcc#{{F, A} => NormCallbacks}};
+                    {TAcc, ETAcc, ERAcc, SAcc, FAcc, CAcc, GAcc, RAcc, BAcc, CBAcc#{{F, A} => NormCallbacks}};
                 {attribute, _Anno, spec, {{F, A}, SpecClauses}} ->
                     Key = {Mod, F, A},
                     NormSpecs = [prisma_type:from_abstract(S) || S <- SpecClauses],
-                    {TAcc, ETAcc, SAcc#{Key => NormSpecs}, FAcc, CAcc, GAcc, RAcc, BAcc, CBAcc};
+                    {TAcc, ETAcc, ERAcc, SAcc#{Key => NormSpecs}, FAcc, CAcc, GAcc, RAcc, BAcc, CBAcc};
                 {attribute, _Anno, spec, {{M, F, A}, SpecClauses}} ->
                     Key = {M, F, A},
                     NormSpecs = [prisma_type:from_abstract(S) || S <- SpecClauses],
-                    {TAcc, ETAcc, SAcc#{Key => NormSpecs}, FAcc, CAcc, GAcc, RAcc, BAcc, CBAcc};
+                    {TAcc, ETAcc, ERAcc, SAcc#{Key => NormSpecs}, FAcc, CAcc, GAcc, RAcc, BAcc, CBAcc};
                 {function, Anno, F, A, Clauses} ->
                     Key = {Mod, F, A},
                     Line = erl_anno:line(Anno),
@@ -286,18 +322,21 @@ parse_abstract_forms(Forms, Exports, #module_summary{module = Mod, export_types 
                         compiler_generated = IsGen,
                         line = Line
                     },
-                    {TAcc, ETAcc, SAcc, FAcc#{Key => Contract}, CAcc#{Key => {Line, Clauses}}, GAcc, RAcc, BAcc, CBAcc};
+                    {TAcc, ETAcc, ERAcc, SAcc, FAcc#{Key => Contract}, CAcc#{Key => {Line, Clauses}}, GAcc, RAcc, BAcc, CBAcc};
                 _ ->
-                    {TAcc, ETAcc, SAcc, FAcc, CAcc, GAcc, RAcc, BAcc, CBAcc}
+                    {TAcc, ETAcc, ERAcc, SAcc, FAcc, CAcc, GAcc, RAcc, BAcc, CBAcc}
             end
         end,
-        {#{}, AttrExpTypes, #{}, #{}, #{}, #{}, #{}, [], #{}},
+        {#{}, AttrExpTypes, [], #{}, #{}, #{}, #{}, #{}, [], #{}},
         Forms
     ),
     AllExpTypes = lists:usort(FormExpTypes),
     ExpTypeSet = maps:from_list([{TA, true} || TA <- AllExpTypes]),
+    ExpRecSet = maps:from_list([{RN, true} || RN <- FormExpRecords]),
     MarkedTypes = maps:map(
-        fun({_M, TName, TArity}, Decl) ->
+        fun({_M, RName, native_record}, Decl) ->
+            Decl#type_decl{exported = maps:is_key(RName, ExpRecSet)};
+           ({_M, TName, TArity}, Decl) ->
             Decl#type_decl{exported = maps:is_key({TName, TArity}, ExpTypeSet)}
         end,
         RawTypes

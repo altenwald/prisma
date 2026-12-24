@@ -524,3 +524,91 @@ meet_fun_type_with_fun_any_args_test() ->
                  prisma_type:meet({fun_type, [none], atom}, {fun_type, [integer], atom})),
     ?assertEqual(none,
                  prisma_type:meet({fun_type, [binary], atom}, {fun_type, [integer], atom})).
+
+native_record_algebra_test() ->
+    PtA = {native_record, mod_a, pt, [{x, integer}, {y, float}]},
+    PtB = {native_record, mod_b, pt, [{x, integer}, {y, float}]},
+    ?assertEqual(none, prisma_type:meet(PtA, PtB)),
+    ?assertEqual(none, prisma_type:meet(PtA, any_tuple)),
+    ?assertEqual(none, prisma_type:meet(PtA, any_map)),
+    ?assertEqual(none, prisma_type:meet(PtA, {record, pt, []})),
+    ?assertNot(prisma_type:consistent_subtype(PtA, PtB)),
+    ?assertNot(prisma_type:consistent_subtype(PtA, any_tuple)),
+    PtAInt = {native_record, mod_a, pt, [{x, {int_lit, 1}}, {y, float}]},
+    ?assertEqual(PtAInt, prisma_type:meet(PtA, PtAInt)),
+    ?assert(prisma_type:consistent_subtype(PtAInt, PtA)).
+
+native_record_compiled_module_and_mutants_test() ->
+    case list_to_integer(erlang:system_info(otp_release)) >= 29 of
+        false ->
+            ok;
+        true ->
+            TmpDir = "/tmp/prisma_native_rec_test_" ++ integer_to_list(erlang:unique_integer([positive])),
+            ok = filelib:ensure_dir(filename:join(TmpDir, "x")),
+            DefSrc =
+                "-module(nrec_def).\n"
+                "-record #pt{x = 0 :: integer(), y :: float()}.\n"
+                "-record #other{z = 0 :: integer()}.\n"
+                "-export_record([pt, other]).\n"
+                "-export([mk/0, upd/1, pat/1, guard_local/1]).\n"
+                "-spec mk() -> #pt{}.\n"
+                "mk() -> #pt{y = 1.5}.\n"
+                "-spec upd(#pt{}) -> #pt{}.\n"
+                "upd(R) -> R#pt{x = 5}.\n"
+                "-spec pat(#pt{}) -> integer().\n"
+                "pat(#pt{x = X}) -> X.\n"
+                "-spec guard_local(term()) -> integer().\n"
+                "guard_local(R) when is_record(R, pt) -> R#pt.x;\n"
+                "guard_local(_) -> 0.\n",
+            UserSrc =
+                "-module(nrec_user).\n"
+                "-export([ok_remote/0, ok_guard/1, mut_bad_field/0, mut_bad_upd/1,\n"
+                "         mut_not_tuple/0, mut_bad_spec/1, mut_wrong_rec/0]).\n"
+                "-spec ok_remote() -> float().\n"
+                "ok_remote() ->\n"
+                "    R = #nrec_def:pt{x = 2, y = 3.5},\n"
+                "    R#nrec_def:pt.y.\n"
+                "-spec ok_guard(term()) -> float().\n"
+                "ok_guard(R) when is_record(R, nrec_def, pt) -> R#nrec_def:pt.y;\n"
+                "ok_guard(_) -> 0.0.\n"
+                "-spec mut_bad_field() -> #nrec_def:pt{}.\n"
+                "mut_bad_field() -> #nrec_def:pt{x = bad, y = 1.0}.\n"
+                "-spec mut_bad_upd(#nrec_def:pt{}) -> #nrec_def:pt{}.\n"
+                "mut_bad_upd(R) -> R#nrec_def:pt{y = bad}.\n"
+                "-spec mut_not_tuple() -> integer().\n"
+                "mut_not_tuple() ->\n"
+                "    T = {pt, 1, 2.0},\n"
+                "    T#nrec_def:pt.x.\n"
+                "-spec mut_bad_spec(#nrec_def:pt{}) -> float().\n"
+                "mut_bad_spec(R) -> R#nrec_def:pt.x.\n"
+                "-spec mut_wrong_rec() -> #nrec_def:pt{}.\n"
+                "mut_wrong_rec() -> #nrec_def:other{z = 1}.\n",
+            DefFile = filename:join(TmpDir, "nrec_def.erl"),
+            UserFile = filename:join(TmpDir, "nrec_user.erl"),
+            ok = file:write_file(DefFile, DefSrc),
+            ok = file:write_file(UserFile, UserSrc),
+            {ok, nrec_def, DefBin} = compile:file(DefFile, [binary, debug_info, return_errors]),
+            {ok, nrec_user, UserBin} = compile:file(UserFile, [binary, debug_info, return_errors]),
+            {ok, Warnings} = prisma:analyze_beams([DefBin, UserBin], #{mode => hybrid, oxbow => false}),
+            %% Zero false positives on all valid functions
+            ValidMFAs = [
+                {nrec_def, mk, 0}, {nrec_def, upd, 1}, {nrec_def, pat, 1}, {nrec_def, guard_local, 1},
+                {nrec_user, ok_remote, 0}, {nrec_user, ok_guard, 1}
+            ],
+            ?assertEqual([], [W || #prisma_warning{mfa = M} = W <- Warnings, lists:member(M, ValidMFAs)]),
+            %% Every mutant must be caught
+            Mutants = [
+                {nrec_user, mut_bad_field, 0},
+                {nrec_user, mut_bad_upd, 1},
+                {nrec_user, mut_not_tuple, 0},
+                {nrec_user, mut_bad_spec, 1},
+                {nrec_user, mut_wrong_rec, 0}
+            ],
+            lists:foreach(
+                fun(MutMFA) ->
+                    ?assertMatch([_ | _], [W || #prisma_warning{mfa = M} = W <- Warnings, M =:= MutMFA])
+                end,
+                Mutants
+            ),
+            os:cmd("rm -rf " ++ TmpDir)
+    end.

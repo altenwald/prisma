@@ -32,8 +32,13 @@
 ) -> #{mfa_key() => #func_contract{}}.
 infer_module_functions(Mod, ClausesMap, InitialContracts) ->
     PrevRecDefs = get('$prisma_record_defs'),
+    PrevTypeDefs = get('$prisma_type_defs'),
+    PrevCurMod = get('$prisma_current_mod'),
     RecDefs = maps:from_list([{RName, RSize} || {{record_def, RName}, RSize} <- maps:to_list(InitialContracts)]),
+    AllTypeDefs = maps:get({type_defs, all}, InitialContracts, #{}),
     put('$prisma_record_defs', RecDefs),
+    put('$prisma_type_defs', AllTypeDefs),
+    put('$prisma_current_mod', Mod),
     try
         IsLeex = maps:is_key({Mod, yyaction, 5}, ClausesMap) andalso maps:is_key({Mod, yystate, 7}, ClausesMap),
         IsYecc = maps:is_key({Mod, yeccpars0, 5}, ClausesMap) andalso maps:is_key({Mod, yeccpars1, 7}, ClausesMap),
@@ -53,6 +58,14 @@ infer_module_functions(Mod, ClausesMap, InitialContracts) ->
         case PrevRecDefs of
             undefined -> erase('$prisma_record_defs');
             _ -> put('$prisma_record_defs', PrevRecDefs)
+        end,
+        case PrevTypeDefs of
+            undefined -> erase('$prisma_type_defs');
+            _ -> put('$prisma_type_defs', PrevTypeDefs)
+        end,
+        case PrevCurMod of
+            undefined -> erase('$prisma_current_mod');
+            _ -> put('$prisma_current_mod', PrevCurMod)
         end
     end.
 
@@ -360,19 +373,24 @@ bind_pattern({map, _, Fields}, Expected, Env0) ->
         _ ->
             bind_map_pat_fields(Fields, Expected, Env0, [])
     end;
-bind_pattern({record, _, RecName, RecFields} = Pattern, Expected, Env) ->
-    RecordDefs = case get('$prisma_record_defs') of
-        M when is_map(M) -> M;
-        _ -> #{}
-    end,
-    MinLen = max(1 + length(RecFields), maps:get(RecName, RecordDefs, 0)),
-    case Expected of
-        {tuple, [Tag | _] = Elems} when Tag =/= {atom_lit, RecName}, length(Elems) < MinLen ->
-            {none, Env};
-        _ ->
-            case prisma_type:meet({record, RecName, []}, Expected) of
-                none -> {none, Env};
-                Matched -> {Matched, bind_variables_as_any(Pattern, Env)}
+bind_pattern({record, _, NameOrQual, RecFields} = Pattern, Expected, Env) ->
+    case resolve_native_record(NameOrQual) of
+        {ok, TargetMod, RecName, DefFields} ->
+            bind_native_record_pat(TargetMod, RecName, DefFields, RecFields, Expected, Env);
+        error ->
+            RecordDefs = case get('$prisma_record_defs') of
+                M when is_map(M) -> M;
+                _ -> #{}
+            end,
+            MinLen = max(1 + length(RecFields), maps:get(NameOrQual, RecordDefs, 0)),
+            case Expected of
+                {tuple, [Tag | _] = Elems} when Tag =/= {atom_lit, NameOrQual}, length(Elems) < MinLen ->
+                    {none, Env};
+                _ ->
+                    case prisma_type:meet({record, NameOrQual, []}, Expected) of
+                        none -> {none, Env};
+                        Matched -> {Matched, bind_variables_as_any(Pattern, Env)}
+                    end
             end
     end;
 bind_pattern(_, Expected, Env) ->
@@ -730,11 +748,23 @@ apply_guard_bif(GuardName, [{var, _, V}], Env, _Contracts) ->
         Type -> refine_var(V, Type, Env)
     end;
 apply_guard_bif(is_record, [{var, _, V}, {atom, _, Tag}], Env, Contracts) ->
-    case maps:get({record_def, Tag}, Contracts, undefined) of
-        Size when is_integer(Size), Size >= 1 ->
-            refine_record_with_size(V, Tag, Size, Env);
-        _ ->
-            refine_var(V, {record, Tag, []}, Env)
+    case resolve_native_record(Tag) of
+        {ok, TargetMod, RecName, DefFields} ->
+            refine_var(V, {native_record, TargetMod, RecName, DefFields}, Env);
+        error ->
+            case maps:get({record_def, Tag}, Contracts, undefined) of
+                Size when is_integer(Size), Size >= 1 ->
+                    refine_record_with_size(V, Tag, Size, Env);
+                _ ->
+                    refine_var(V, {record, Tag, []}, Env)
+            end
+    end;
+apply_guard_bif(is_record, [{var, _, V}, {atom, _, TargetMod}, {atom, _, RecName}], Env, _Contracts) ->
+    case resolve_native_record({TargetMod, RecName}) of
+        {ok, TargetMod, RecName, DefFields} ->
+            refine_var(V, {native_record, TargetMod, RecName, DefFields}, Env);
+        error ->
+            refine_var(V, {native_record, TargetMod, RecName, []}, Env)
     end;
 apply_guard_bif(is_record, [{var, _, V}, {atom, _, Tag}, {integer, _, Size}], Env, _Contracts) ->
     refine_record_with_size(V, Tag, Size, Env);
@@ -742,8 +772,8 @@ apply_guard_bif(is_record, [{var, _, V}, _Tag], Env, _Contracts) ->
     refine_var(V, any_tuple, Env);
 apply_guard_bif(is_record, [{var, _, V}, _Tag, {integer, _, Size}], Env, _Contracts) when Size >= 1 ->
     refine_var(V, {tuple, lists:duplicate(Size, any)}, Env);
-apply_guard_bif(is_record, [{var, _, V}, _Tag, _Size], Env, _Contracts) ->
-    refine_var(V, any_tuple, Env);
+apply_guard_bif(is_record, [{var, _, _V}, _Tag, _Size], Env, _Contracts) ->
+    {ok, Env};
 apply_guard_bif(is_map_key, [_Key, {var, _, V}], Env, _Contracts) ->
     refine_var(V, any_map, Env);
 apply_guard_bif(is_function, [{var, _, V}, {integer, _, Arity}], Env, _Contracts) when Arity >= 0 ->
@@ -1029,15 +1059,12 @@ infer_expr(Mod, MFA, {lc, _, Template, Qualifiers}, Env, Contracts, Warns0, Site
 infer_expr(Mod, MFA, {bc, _, Template, Qualifiers}, Env, Contracts, Warns0, Sites0) ->
     {_ElemType, _IsNonEmpty, Warns, Sites} = infer_comprehension(Mod, MFA, Template, Qualifiers, Env, Contracts, Warns0, Sites0),
     {{binary, 0, 1}, Env, Warns, Sites};
-infer_expr(Mod, MFA, {record, _, _Name, Fields}, Env, Contracts, Warns0, Sites0) ->
-    {Warns, Sites} = infer_effects(Mod, MFA, record_field_exprs(Fields), Env, Contracts, Warns0, Sites0),
-    {any, Env, Warns, Sites};
-infer_expr(Mod, MFA, {record, _, Expr, _Name, Fields}, Env, Contracts, Warns0, Sites0) ->
-    {Warns, Sites} = infer_effects(Mod, MFA, [Expr | record_field_exprs(Fields)], Env, Contracts, Warns0, Sites0),
-    {any, Env, Warns, Sites};
-infer_expr(Mod, MFA, {record_field, _, Expr, _Name, _Field}, Env, Contracts, Warns0, Sites0) ->
-    {Warns, Sites} = infer_effects(Mod, MFA, [Expr], Env, Contracts, Warns0, Sites0),
-    {any, Env, Warns, Sites};
+infer_expr(Mod, MFA, {record, Anno, NameOrQual, Fields}, Env, Contracts, Warns0, Sites0) ->
+    infer_native_record_create(Mod, MFA, Anno, NameOrQual, Fields, Env, Contracts, Warns0, Sites0);
+infer_expr(Mod, MFA, {record, Anno, Expr, NameOrQual, Fields}, Env, Contracts, Warns0, Sites0) ->
+    infer_native_record_update(Mod, MFA, Anno, Expr, NameOrQual, Fields, Env, Contracts, Warns0, Sites0);
+infer_expr(Mod, MFA, {record_field, Anno, Expr, NameOrQual, FieldAst}, Env, Contracts, Warns0, Sites0) ->
+    infer_native_record_access(Mod, MFA, Anno, Expr, NameOrQual, FieldAst, Env, Contracts, Warns0, Sites0);
 infer_expr(_Mod, _MFA, _Other, Env, _Contracts, Warns, Sites) ->
     {any, Env, Warns, Sites}.
 
@@ -1242,8 +1269,169 @@ check_bin_sizes(Mod, MFA, [{bin_element, Anno, _Expr, Size, _} | Rest], Env, Con
     end,
     check_bin_sizes(Mod, MFA, Rest, Env, Contracts, Warns1).
 
-record_field_exprs(Fields) ->
-    [Expr || {record_field, _, _Key, Expr} <- Fields].
+resolve_native_record({TargetMod, RecName}) when is_atom(TargetMod), is_atom(RecName) ->
+    case get('$prisma_type_defs') of
+        TypeDefs when is_map(TypeDefs) ->
+            case maps:find({TargetMod, RecName, native_record}, TypeDefs) of
+                {ok, #type_decl{body = {native_record, TargetMod, RecName, DefFields}}} ->
+                    {ok, TargetMod, RecName, DefFields};
+                _ ->
+                    error
+            end;
+        _ ->
+            error
+    end;
+resolve_native_record(RecName) when is_atom(RecName) ->
+    case get('$prisma_current_mod') of
+        CurMod when is_atom(CurMod) -> resolve_native_record({CurMod, RecName});
+        _ -> error
+    end;
+resolve_native_record(_) ->
+    error.
+
+bind_native_record_pat(TargetMod, RecName, DefFields, RecFields, Expected, Env0) ->
+    BaseRec = {native_record, TargetMod, RecName, DefFields},
+    case prisma_type:meet(BaseRec, Expected) of
+        none ->
+            {none, Env0};
+        MatchedBase ->
+            ExpFieldsMap = case MatchedBase of
+                {native_record, TargetMod, RecName, MF} -> maps:from_list(MF);
+                _ -> maps:from_list(DefFields)
+            end,
+            bind_native_rec_fields(TargetMod, RecName, RecFields, ExpFieldsMap, Env0, [])
+    end.
+
+bind_native_rec_fields(TargetMod, RecName, [], ExpFieldsMap, Env, Acc) ->
+    Merged = lists:foldl(fun({K, V}, M) -> M#{K => V} end, ExpFieldsMap, Acc),
+    {{native_record, TargetMod, RecName, lists:sort(maps:to_list(Merged))}, Env};
+bind_native_rec_fields(TargetMod, RecName, [{record_field, _, {atom, _, FName}, FPat} | Rest], ExpFieldsMap, Env0, Acc) ->
+    case maps:find(FName, ExpFieldsMap) of
+        error ->
+            {none, Env0};
+        {ok, FExp} ->
+            case bind_pattern(FPat, FExp, Env0) of
+                {none, Env1} -> {none, Env1};
+                {FType, Env1} -> bind_native_rec_fields(TargetMod, RecName, Rest, ExpFieldsMap, Env1, [{FName, FType} | Acc])
+            end
+    end;
+bind_native_rec_fields(TargetMod, RecName, [_ | Rest], ExpFieldsMap, Env0, Acc) ->
+    bind_native_rec_fields(TargetMod, RecName, Rest, ExpFieldsMap, Env0, Acc).
+
+infer_native_record_create(Mod, MFA, Anno, NameOrQual, Fields, Env0, Contracts, Warns0, Sites0) ->
+    {FieldTypes, Env1, Warns1, Sites1} = infer_native_rec_field_exprs(Mod, MFA, Fields, Env0, Contracts, Warns0, Sites0),
+    case resolve_native_record(NameOrQual) of
+        {ok, TargetMod, RecName, DefFields} ->
+            DefMap = maps:from_list(DefFields),
+            Warns2 = check_native_rec_fields(MFA, Anno, TargetMod, RecName, FieldTypes, DefMap, Warns1),
+            ResMap = lists:foldl(fun({K, V}, M) -> M#{K => V} end, DefMap, FieldTypes),
+            {{native_record, TargetMod, RecName, lists:sort(maps:to_list(ResMap))}, Env1, Warns2, Sites1};
+        error ->
+            {any, Env1, Warns1, Sites1}
+    end.
+
+infer_native_record_update(Mod, MFA, Anno, Expr, NameOrQual, Fields, Env0, Contracts, Warns0, Sites0) ->
+    {BaseType, Env1, Warns1, Sites1} = infer_expr(Mod, MFA, Expr, Env0, Contracts, Warns0, Sites0),
+    {FieldTypes, Env2, Warns2, Sites2} = infer_native_rec_field_exprs(Mod, MFA, Fields, Env1, Contracts, Warns1, Sites1),
+    case resolve_native_record(NameOrQual) of
+        {ok, TargetMod, RecName, DefFields} ->
+            BaseRec = {native_record, TargetMod, RecName, DefFields},
+            case BaseType =/= none andalso prisma_type:meet(BaseType, BaseRec) =:= none of
+                true ->
+                    Msg = iolist_to_binary(io_lib:format(
+                        "Cannot update native record #~s:~s{}: expected ~s, got ~s",
+                        [TargetMod, RecName, prisma_type:format(BaseRec), prisma_type:format(BaseType)]
+                    )),
+                    {none, Env2, [make_warning(discrepancy, MFA, Anno, Msg) | Warns2], Sites2};
+                false ->
+                    DefMap = maps:from_list(DefFields),
+                    Warns3 = check_native_rec_fields(MFA, Anno, TargetMod, RecName, FieldTypes, DefMap, Warns2),
+                    BaseMap = case BaseType of
+                        {native_record, TargetMod, RecName, BF} -> maps:merge(DefMap, maps:from_list(BF));
+                        _ -> DefMap
+                    end,
+                    ResMap = lists:foldl(fun({K, V}, M) -> M#{K => V} end, BaseMap, FieldTypes),
+                    {{native_record, TargetMod, RecName, lists:sort(maps:to_list(ResMap))}, Env2, Warns3, Sites2}
+            end;
+        error ->
+            {any, Env2, Warns2, Sites2}
+    end.
+
+infer_native_record_access(Mod, MFA, Anno, Expr, NameOrQual, {atom, _, FieldName}, Env0, Contracts, Warns0, Sites0) ->
+    {BaseType, Env1, Warns1, Sites1} = infer_expr(Mod, MFA, Expr, Env0, Contracts, Warns0, Sites0),
+    case resolve_native_record(NameOrQual) of
+        {ok, TargetMod, RecName, DefFields} ->
+            BaseRec = {native_record, TargetMod, RecName, DefFields},
+            case BaseType =/= none andalso prisma_type:meet(BaseType, BaseRec) =:= none of
+                true ->
+                    Msg = iolist_to_binary(io_lib:format(
+                        "Invalid native record #~s:~s{} access: expected ~s, got ~s",
+                        [TargetMod, RecName, prisma_type:format(BaseRec), prisma_type:format(BaseType)]
+                    )),
+                    {none, Env1, [make_warning(discrepancy, MFA, Anno, Msg) | Warns1], Sites1};
+                false ->
+                    DefMap = maps:from_list(DefFields),
+                    case maps:find(FieldName, DefMap) of
+                        error ->
+                            Msg = iolist_to_binary(io_lib:format(
+                                "Unknown field ~s for native record #~s:~s{}",
+                                [FieldName, TargetMod, RecName]
+                            )),
+                            {none, Env1, [make_warning(discrepancy, MFA, Anno, Msg) | Warns1], Sites1};
+                        {ok, DefFType} ->
+                            FieldType = case BaseType of
+                                {native_record, TargetMod, RecName, BF} ->
+                                    proplists:get_value(FieldName, BF, DefFType);
+                                _ ->
+                                    DefFType
+                            end,
+                            {FieldType, Env1, Warns1, Sites1}
+                    end
+            end;
+        error ->
+            {any, Env1, Warns1, Sites1}
+    end;
+infer_native_record_access(Mod, MFA, _Anno, Expr, _NameOrQual, _FieldAst, Env0, Contracts, Warns0, Sites0) ->
+    {_, Env1, Warns1, Sites1} = infer_expr(Mod, MFA, Expr, Env0, Contracts, Warns0, Sites0),
+    {any, Env1, Warns1, Sites1}.
+
+infer_native_rec_field_exprs(Mod, MFA, Fields, Env0, Contracts, Warns0, Sites0) ->
+    {PairsRev, EnvF, WarnsF, SitesF} = lists:foldl(
+        fun({record_field, _, {atom, _, FName}, FExpr}, {Acc, E, W, S}) ->
+                {FT, E1, W1, S1} = infer_expr(Mod, MFA, FExpr, E, Contracts, W, S),
+                {[{FName, FT} | Acc], E1, W1, S1};
+           ({record_field, _, _KeyAst, FExpr}, {Acc, E, W, S}) ->
+                {_, E1, W1, S1} = infer_expr(Mod, MFA, FExpr, E, Contracts, W, S),
+                {Acc, E1, W1, S1}
+        end,
+        {[], Env0, Warns0, Sites0},
+        Fields
+    ),
+    {lists:reverse(PairsRev), EnvF, WarnsF, SitesF}.
+
+check_native_rec_fields(_MFA, _Anno, _TargetMod, _RecName, [], _DefMap, Warns) ->
+    Warns;
+check_native_rec_fields(MFA, Anno, TargetMod, RecName, [{FName, FType} | Rest], DefMap, Warns) ->
+    Warns1 = case maps:find(FName, DefMap) of
+        error ->
+            Msg = iolist_to_binary(io_lib:format(
+                "Unknown field ~s for native record #~s:~s{}",
+                [FName, TargetMod, RecName]
+            )),
+            [make_warning(discrepancy, MFA, Anno, Msg) | Warns];
+        {ok, DefType} ->
+            case FType =/= none andalso prisma_type:meet(FType, DefType) =:= none of
+                true ->
+                    Msg = iolist_to_binary(io_lib:format(
+                        "Field ~s of native record #~s:~s{} expects ~s, got ~s",
+                        [FName, TargetMod, RecName, prisma_type:format(DefType), prisma_type:format(FType)]
+                    )),
+                    [make_warning(discrepancy, MFA, Anno, Msg) | Warns];
+                false ->
+                    Warns
+            end
+    end,
+    check_native_rec_fields(MFA, Anno, TargetMod, RecName, Rest, DefMap, Warns1).
 
 %% Clauses whose patterns are matched against something unknown (catch, receive, the `of' of a try): each pattern
 %% binds its variables to `any', the guard is applied, the body is inferred; nothing flows out and nothing is reported
@@ -2580,6 +2768,7 @@ erase_unresolved({map, Fields}) ->
         false -> {map, Erased}
     end;
 erase_unresolved({record, Name, Fields}) -> {record, Name, [{F, erase_unresolved(T)} || {F, T} <- Fields]};
+erase_unresolved({native_record, Mod, Name, Fields}) -> {native_record, Mod, Name, [{F, erase_unresolved(T)} || {F, T} <- Fields]};
 erase_unresolved({fun_type, Args, Ret}) -> {fun_type, [erase_unresolved(A) || A <- Args], erase_unresolved(Ret)};
 erase_unresolved(Other) -> Other.
 
@@ -2774,16 +2963,34 @@ bif_return_type(tl, [ArgType], _Static, _Contracts) ->
         Tail -> Tail
     end;
 bif_return_type(is_record, [TermType, {atom_lit, Tag}], _Static, Contracts) ->
-    TupleType = case maps:get({record_def, Tag}, Contracts, undefined) of
-        Size when is_integer(Size), Size >= 1 ->
-            {tuple, [{atom_lit, Tag} | lists:duplicate(Size - 1, any)]};
-        _ ->
-            {record, Tag, []}
+    TargetType = case resolve_native_record(Tag) of
+        {ok, TargetMod, RecName, DefFields} ->
+            {native_record, TargetMod, RecName, DefFields};
+        error ->
+            case maps:get({record_def, Tag}, Contracts, undefined) of
+                Size when is_integer(Size), Size >= 1 ->
+                    {tuple, [{atom_lit, Tag} | lists:duplicate(Size - 1, any)]};
+                _ ->
+                    {record, Tag, []}
+            end
     end,
-    case prisma_type:meet(TermType, TupleType) of
+    case prisma_type:meet(TermType, TargetType) of
         none when TermType =/= none -> {atom_lit, false};
         _ ->
-            case TermType =/= any andalso not has_unknown(TermType) andalso prisma_type:consistent_subtype(TermType, TupleType) of
+            case TermType =/= any andalso not has_unknown(TermType) andalso prisma_type:consistent_subtype(TermType, TargetType) of
+                true -> {atom_lit, true};
+                false -> boolean
+            end
+    end;
+bif_return_type(is_record, [TermType, {atom_lit, TargetMod}, {atom_lit, RecName}], _Static, _Contracts) ->
+    TargetType = case resolve_native_record({TargetMod, RecName}) of
+        {ok, TargetMod, RecName, DefFields} -> {native_record, TargetMod, RecName, DefFields};
+        error -> {native_record, TargetMod, RecName, []}
+    end,
+    case prisma_type:meet(TermType, TargetType) of
+        none when TermType =/= none -> {atom_lit, false};
+        _ ->
+            case TermType =/= any andalso not has_unknown(TermType) andalso prisma_type:consistent_subtype(TermType, TargetType) of
                 true -> {atom_lit, true};
                 false -> boolean
             end
@@ -2892,7 +3099,7 @@ bif_signature(is_reference, 1) -> {ok, [any], boolean};
 bif_signature(is_function, 1) -> {ok, [any], boolean};
 bif_signature(is_function, 2) -> {ok, [any, non_neg_integer], boolean};
 bif_signature(is_record, 2) -> {ok, [any, atom], boolean};
-bif_signature(is_record, 3) -> {ok, [any, atom, integer], boolean};
+bif_signature(is_record, 3) -> {ok, [any, atom, {union, [integer, atom]}], boolean};
 bif_signature(is_map_key, 2) -> {ok, [any, any_map], boolean};
 bif_signature(_, _) -> error.
 

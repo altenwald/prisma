@@ -206,9 +206,11 @@ rich_stype() ->
 
 rich_stype(0) ->
     oneof([none, any, integer, float, number, atom, boolean, {atom_lit, a},
-           {binary, 0, 8}, any_fun, any_map,
+           {binary, 0, 8}, any_fun, any_map, any_tuple,
            {nominal, mod_a, id, [], integer},
-           {nominal, mod_b, id, [], integer}]);
+           {nominal, mod_b, id, [], integer},
+           {native_record, mod_a, pt, [{x, integer}, {y, float}]},
+           {native_record, mod_b, pt, [{x, integer}, {y, float}]}]);
 rich_stype(N) ->
     Sub = ?LAZY(rich_stype(N div 2)),
     frequency([
@@ -217,6 +219,7 @@ rich_stype(N) ->
         {1, ?LET(Ret, Sub, {fun_any_args, Ret})},
         {1, ?LET(V, Sub, {map, [{exact, {atom_lit, k}, V}]})},
         {1, ?LET(V, Sub, {map, [{exact, {atom_lit, k}, V}, {assoc, any, any}]})},
+        {1, ?LET(V, Sub, {native_record, mod_a, pt, [{x, V}]})},
         {1, ?LET(Ts, resize(2, non_empty(list(Sub))), prisma_type:normalize_union(Ts))}
     ]).
 

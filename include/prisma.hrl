@@ -5,13 +5,13 @@
 -define(PRISMA_PPLT_VERSION, 1).
 
 -type mfa_key() :: {module(), atom(), arity()}.
--type type_key() :: {module(), atom(), arity()}.
+-type type_key() :: {module(), atom(), arity() | native_record}.
 -type analysis_mode() :: hybrid | gradual | discrepancy.
 -type source_lang() :: erlang | elixir | beam.
 
 -record(type_decl, {
     key :: type_key(),
-    kind = type :: type | opaque | nominal,
+    kind = type :: type | opaque | nominal | native_record,
     exported = false :: boolean(),
     params = [] :: [atom()],
     body :: prisma_type:stype()
