@@ -17,7 +17,7 @@ Add Prisma to `rebar.config` and run `rebar3 prisma`:
 
 ```erlang
 {project_plugins, [
-    {prisma, "~> 0.2.15"}
+    {prisma, "~> 0.3.0"}
 ]}.
 ```
 
@@ -32,7 +32,7 @@ Add Prisma to `mix.exs` and run `mix prisma`:
 ```elixir
 def deps do
   [
-    {:prisma, "~> 0.2.15", only: [:dev, :test], runtime: false}
+    {:prisma, "~> 0.3.0", only: [:dev, :test], runtime: false}
   ]
 end
 ```
