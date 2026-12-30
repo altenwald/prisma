@@ -1,0 +1,7 @@
+scan:
+  skip-dirs:
+    - _build
+    - deps
+    - bench
+    - doc
+    - web/site

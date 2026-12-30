@@ -86,3 +86,42 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: tools/check_web_assets.sh
+
+  sbom:
+    name: SBOM and dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: '29'
+          elixir-version: '1.20'
+          version-type: loose
+
+      - name: Hex & deps
+        run: |
+          mix local.hex --force
+          mix local.rebar --force
+          mix deps.get
+
+      - name: Audit Hex dependencies
+        run: mix hex.audit
+
+      - name: Generate CycloneDX SBOM
+        run: mix sbom.cyclonedx -s 1.6 -t json -o bom.cdx.json
+
+      - name: Scan SBOM with Trivy
+        uses: aquasecurity/trivy-action@0.30.0
+        with:
+          scan-type: 'sbom'
+          scan-ref: 'bom.cdx.json'
+          severity: 'HIGH,CRITICAL'
+          exit-code: '1'
+
+      - name: Upload SBOM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-ci
+          path: bom.cdx.json

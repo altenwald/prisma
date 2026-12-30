@@ -1,0 +1,50 @@
+name: Release SBOM
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  sbom-release:
+    name: Publish signed SBOM
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: '29'
+          elixir-version: '1.20'
+          version-type: loose
+
+      - name: Hex & deps
+        run: |
+          mix local.hex --force
+          mix local.rebar --force
+          mix deps.get
+
+      - name: Generate production CycloneDX SBOM
+        run: mix sbom.cyclonedx -s 1.6 -t json --only prod -o bom.cdx.json
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Sign SBOM with Sigstore
+        run: |
+          cosign sign-blob --yes \
+            --bundle bom.cdx.json.sigstore \
+            bom.cdx.json
+
+      - name: Upload SBOM and signature to Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "${{ github.event.release.tag_name }}" \
+            bom.cdx.json \
+            bom.cdx.json.sigstore \
+            --clobber
